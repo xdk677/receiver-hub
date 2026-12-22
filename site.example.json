@@ -1,0 +1,13 @@
+{
+  "central_ip": "",
+  "remote_ip": "",
+  "remote_ports": [
+    4200,
+    4201,
+    4202,
+    4203
+  ],
+  "web_port": 18747,
+  "integrated_bridge": true,
+  "analysis_dir": ""
+}

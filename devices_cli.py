@@ -1,0 +1,110 @@
+"""Local AI / CLI interface for ReceiverHub. Python 3.7+, standard library only."""
+
+import argparse
+import json
+import re
+import sys
+import urllib.error
+import urllib.request
+
+from deployment import SITE
+
+BASE = f"http://127.0.0.1:{SITE['web_port']}"
+client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def list_devices():
+    with client.open(BASE + "/status", timeout=5) as response:
+        state = json.load(response)
+    ports = {ch["id"]: ch for ch in state["channels"]}
+    result = []
+    for device in state["devices"]:
+        ids = [device["host"] + ":" + str(c["port"]) for c in device["channels"]]
+        channels = [ports[key] for key in ids]
+
+        def identity(field, default):
+            return next((ch[field] for ch in channels if ch[field]), default)
+
+        result.append(
+            dict(
+                id=device["id"],
+                name=device["name"],
+                position=device["position"],
+                sn=identity("live_sn", device["sn"]),
+                version=identity("live_version", device["version"]),
+                purpose=device["purpose"],
+                project=device["project"],
+                model=device["model"],
+                limits=device["limits"],
+                contact=device["contact"],
+                wiring=device["wiring"],
+                owner=device["owner"],
+                available=device["available"],
+                endpoints=ids,
+                states=[ch["state"] for ch in channels],
+                revision=device["revision"],
+            )
+        )
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description="ReceiverHub 设备查询、登记与释放")
+    parser.add_argument(
+        "action", choices=["free", "list", "claim", "release"], nargs="?", default="free"
+    )
+    parser.add_argument("device", nargs="?", help="设备全名、SN 或设备 ID")
+    parser.add_argument("--owner", help="使用人")
+    parser.add_argument("--search", help="按用途、型号、项目或设备名称筛选")
+    args = parser.parse_args()
+    if args.action in ("claim", "release") and (not args.device or not args.owner):
+        parser.error("请指定设备和 --owner 使用人")
+    devices = list_devices()
+    if args.search:
+        devices = [
+            d
+            for d in devices
+            if any(
+                args.search.casefold() in d[k].casefold()
+                for k in ("purpose", "project", "name", "model", "sn")
+            )
+        ]
+    if args.action in ("free", "list"):
+        return [d for d in devices if args.action == "list" or d["available"]]
+    matches = [d for d in devices if args.device in (d["name"], d["id"], d["sn"])]
+    if len(matches) != 1:
+        raise ValueError("未找到唯一设备，请使用 list 返回的设备 ID")
+    device = matches[0]
+    with client.open(BASE + "/", timeout=5) as response:
+        token = re.search(rb"'X-Session':'(\w+)'", response.read()).group(1).decode()
+    body = dict(action=args.action, id=device["id"], revision=device["revision"], owner=args.owner)
+    request = urllib.request.Request(
+        BASE + "/usage",
+        data=json.dumps(body).encode(),
+        headers={"X-Session": token, "Content-Type": "application/json"},
+    )
+    with client.open(request, timeout=6) as response:
+        response.read()
+    return dict(
+        action=args.action,
+        id=device["id"],
+        owner=args.owner,
+        name=device["name"],
+        endpoints=device["endpoints"],
+        ok=True,
+    )
+
+
+if __name__ == "__main__":
+    try:
+        # Windows pipes may use a different code page than the receiving AI tool.
+        print(json.dumps(main(), ensure_ascii=not sys.stdout.isatty(), indent=2))
+    except urllib.error.HTTPError as exc:
+        print(
+            "登记冲突，请核对设备空闲状态、使用人和最新版本" if exc.code == 409 else str(exc),
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    except (OSError, ValueError, KeyError) as exc:
+        print("操作未确认，请检查本机 ReceiverHub 并重新查看清单。", str(exc), file=sys.stderr)
+        sys.exit(1)

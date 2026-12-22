@@ -1,0 +1,32 @@
+[
+  {
+    "id": "example-serial",
+    "name": "示例 · 串口接收机",
+    "host": "127.0.0.1",
+    "sn": "",
+    "board": "",
+    "version": "",
+    "channels": [
+      {
+        "port": 4200,
+        "source": "COM12",
+        "baud": 921600
+      }
+    ]
+  },
+  {
+    "id": "example-tcp",
+    "name": "示例 · 网口接收机",
+    "host": "127.0.0.1",
+    "sn": "",
+    "board": "",
+    "version": "",
+    "channels": [
+      {
+        "port": 1111,
+        "source": "192.0.2.151:1111",
+        "baud": 0
+      }
+    ]
+  }
+]

@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>接收机实验室 · 机架部署规划</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f8;color:#162e40;font:15px/1.6 'Microsoft YaHei',sans-serif}
+main{max-width:1160px;margin:auto;padding:30px 26px 48px}
+header,.row,.actions,.rack-title,.totals{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}
+h1{font-size:28px;letter-spacing:1px}
+h2{font-size:19px}
+h3{font-size:16px}
+p,small{color:#576c7b;font-size:14px}
+.eyebrow{font:600 12px/2 Consolas,monospace;letter-spacing:2px;color:#087767}
+button,input{font:inherit;color:inherit;background:white;border:1px solid #c9d6dd;border-radius:7px;padding:7px 12px}
+button{cursor:pointer;font-size:14px;font-weight:600}
+button.primary{background:#076d60;color:#fff;border-color:#076d60}
+button:hover{box-shadow:0 2px 6px #14354825}
+:focus-visible{outline:3px solid #4ac6ac}
+.host{margin:24px auto 0;background:#122f43;color:white;border-radius:14px;padding:18px 24px;display:flex;align-items:center;gap:20px}
+.host p{color:#d1e1eb}
+.host strong{color:#7fe4c9;font:600 21px Consolas,monospace;white-space:nowrap}
+.switch{position:relative;margin:22px auto 0;width:fit-content;text-align:center;background:#d9f1eb;color:#115c50;font-weight:600;border:1px solid #99cfc2;padding:6px 18px;border-radius:9px}
+.switch:before,.switch:after,.rack:before{content:"";position:absolute;left:50%;bottom:100%;height:23px;border-left:2px solid #71ac9e}
+.switch:after{top:100%}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;position:relative}
+.racks{margin-top:44px}
+.racks:before{content:"";position:absolute;left:calc(16.6667% - 6px);right:calc(16.6667% - 6px);top:-22px;border-top:2px solid #71ac9e}
+.rack,section{background:#fff;border:1px solid #dce4ea;border-radius:13px;padding:20px;position:relative;box-shadow:0 3px 8px #203f5305}
+.rack-title{border-bottom:1px solid #e4ebef;padding-bottom:12px;margin-bottom:12px}
+.rack-title strong{font:600 16px Consolas,monospace;background:#edf3f8;padding:4px 9px;border-radius:6px}
+label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:9px 0;font-size:14px}
+input{width:90px;padding:5px 7px;font-variant-numeric:tabular-nums;text-align:center}
+input:invalid{border-color:#cd6044}
+.totals{background:#f0f7f6;border-radius:9px;padding:12px;margin-top:16px;text-align:center;gap:6px}
+.totals span{flex:1;font-size:13px;color:#4a666f}
+b{display:block;font:600 23px/1.4 Consolas,monospace;color:#086857}
+section{margin-top:18px}
+.note{margin-top:14px;font-size:13px}
+.result{display:flex;gap:24px;flex-wrap:wrap;margin:14px 0;padding:14px 0;border-block:1px solid #e3ebee}
+.result div{flex:1;min-width:130px}
+.result b{font-size:26px}
+.guide{margin-top:14px}
+.guide p{margin-top:5px}
+#summary{font-weight:600;color:#075f53}
+#summary.warn{color:#a34823}
+@media(max-width:790px){
+main{padding:18px 14px}.grid{grid-template-columns:1fr}.racks{margin-top:22px}.racks:before,.switch:after{display:none}.host{padding:14px;gap:12px;flex-wrap:wrap}h1{font-size:23px}.rack{padding:15px}.rack:before{height:20px}
+.rack:not(:first-child):before{display:none}
+}
+@media print{
+@page{size:A4 landscape;margin:9mm}
+body{background:white}main{padding:0}.actions{display:none}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.host,.rack,section{padding:10px 14px}.host{margin-top:10px;color:#102d41;background:white;border:1px solid #91aabb}.host p,.host strong{color:#102d41}label{margin:3px 0}input{padding:2px;width:72px}.rack-title{margin-bottom:5px;padding-bottom:5px}.totals,section,.guide,.note{margin-top:8px}.totals,.result{padding:5px}.result{margin:5px 0}p,.guide p,.note{font-size:12px}h1{font-size:21px}.switch{margin-top:12px}.switch:before{height:13px}.racks{margin-top:32px}.racks:before{top:-16px}.rack:before,.switch:after{height:17px}section,.rack{break-inside:avoid}
+}
+.floor{display:grid;grid-template-columns:1.16fr 1fr;gap:25px;align-items:center;margin:20px 0}
+.map{position:relative;height:300px;border-radius:11px;background-color:#f0f5f7;background-image:linear-gradient(#dfe8ec 1px,transparent 1px),linear-gradient(90deg,#dfe8ec 1px,transparent 1px);background-size:20px 20px}
+.back,.side,.desk,.aisle{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:6px;text-align:center;font-size:14px}
+.map strong{font-size:16px}
+.map i{font:600 14px Consolas,monospace}
+.back,.side{background:#d8eee8;border:1px solid #81b9aa;color:#105c50}
+.back{top:7%;left:26%;width:48%;height:22%}
+.side{top:31%;width:22%;height:43%}
+.left{left:3%}.right{right:3%}
+.aisle{top:37%;left:26%;width:48%;height:57%;color:#607383;gap:6px}
+.aisle span{font-size:28px;line-height:1;color:#0c8272}
+.desk{bottom:3%;left:3%;width:27%;height:19%;color:white;background:#19384d}
+.route{position:absolute;border:2px dashed #248477;top:17%;left:13%;width:74%;height:25%;border-bottom:0}
+.rules h3{margin:10px 0 3px}.rules h3:first-child{margin-top:0}
+.rules p{font-size:14px}
+@media(max-width:790px){.floor{grid-template-columns:1fr}.map{height:280px}.desk,.side,.aisle{font-size:12px}.map strong{font-size:14px}}
+@media print{.floor{grid-template-columns:1.16fr 1fr}.layout{break-after:page}.map{height:350px}.desk{color:#132f45;border:1px solid}.rules p{font-size:14px}.host{margin-top:0}.guide{gap:12px}}
+</style>
+</head>
+<body>
+<main>
+<header><div><div class="eyebrow">RECEIVER LAB / 03 RACKS</div><h1>接收机机架部署规划</h1><p>按每架预计同时接入的峰值填写。空白表示待确认，无此类设备请填 0。</p></div>
+<div class="actions"><a href="/" style="color:#076d60">实时监测 ↗</a><button onclick="window.print()">打印 / PDF</button><button class="primary" id="save">保存规划副本</button></div></header>
+<section class="layout">
+<div class="row"><h2>现场俯视图</h2><small>三架布局示例 · 上方为后墙 · 未按比例绘制</small></div>
+<div class="floor">
+<div class="map" aria-label="左侧 A 架，后墙 B 架，右侧 C 架，中间为操作通道">
+<div class="route"></div>
+<div class="back"><strong>B 架 · 后墙</strong><i>PC-03</i></div>
+<div class="side left"><strong>A 架</strong>左侧<i>PC-02</i></div>
+<div class="side right"><strong>C 架</strong>右侧<i>PC-04</i></div>
+<div class="aisle">换机 / 检修<span>↑</span>入口方向</div>
+<div class="desk">架外管理位<i>PC-01</i></div>
+</div>
+<div class="rules">
+<h3>机架编号示例</h3><p>左侧固定架为 A，后墙横架为 B，右侧纵架为 C。管理位放在通道外的现有工位，图中位置可调整。</p>
+<h3>按实际层数贴签</h3><p>从下向上编层号，面对各架从左向右编位号。A-02-03 表示 A 架第 2 层第 3 位。底层放本架电脑，中间层放接收机托盘。交换机和串口转换器靠后侧固定，接口朝可检修的一侧。</p>
+<h3>沿架背走线</h3><p>建议中心交换机放 B 架靠后位置。A、C 两架沿外围汇入 B 架，管理工位沿外围接入。电源线与信号线分开整理，线缆两端贴同一编号。</p>
+</div>
+</div>
+<p>先在 A 架试摆一层，按设备宽度、接头空间和线缆弯曲余量确定每层位数。空位保留编号，换机只改绑定。建议先集中接线。若两侧设备密集，可为 A、C 各加一台交换机，分别上联 B 架。</p>
+</section>
+<div class="host"><strong>PC-01</strong><div><h2>中央管理电脑</h2><p>运行管理网页、设备台账和数据库，汇总三架状态与日志索引。采集电脑主动上报，原始数据先存本地。</p></div></div>
+<div class="switch">B 架中心交换机 · 实验室局域网</div>
+<div class="grid racks" id="racks"></div>
+<p class="note">优先用一台中心交换机接入 4 台电脑和全部网口接收机。每架网口数只统计接收机。USB 转串口直接接本架电脑。双接口指同时接两种线的同一台设备。</p>
+<section>
+<div class="row"><h2>接口需求合计</h2><small>每台接收机按每种已用接口各占 1 路估算</small></div>
+<div class="result" id="result"></div>
+<p id="summary" aria-live="polite"></p>
+<p class="note">集中接线时，中心交换机用口数为接收机网口总数加 4 台电脑。接入办公网另加 1 口。以上均未计扩容余量。串口路数按独立串口通道计算，多口转换器可共用 USB 接口。</p>
+</section>
+<section><h2>现场接入与换架</h2>
+<div class="grid guide">
+<div><h3>固定机位，动态绑定</h3><p>位置贴签如 A-02-03，接收机按唯一资产号登记，记录 SN。移架时解除旧位置和端口，再绑定新位置，历史记录跟随设备。</p></div>
+<div><h3>串口与网络映射</h3><p>串口登记电脑、转换器标识、通道、COM 号和波特率。网口登记 MAC、IP、协议和端口。双接口记录各自用途，指定主采集接口。</p></div>
+<div><h3>上线验收</h3><p>逐台核对设备身份，检查有效数据及最后接收时间。重启电脑、拔插转换器并模拟换架，验证数据归属。采集电脑失联时，本架状态标为未知。</p></div>
+</div></section>
+</main>
+<script>
+const racks = document.getElementById('racks')
+const names = ['A','B','C']
+const fields = ['仅 USB 转串口','仅网口','双接口同时接入']
+const metrics = ['接收机','串口通道','设备网口']
+function metric(label,value){
+  return '<span>'+label+'<b>'+value+'</b></span>'
+}
+function buildRack(name,index){
+  const card = document.createElement('article')
+  card.className = 'rack'
+  card.innerHTML = '<div class="rack-title"><h2>'+name+' 架 · '+['左侧','后墙','右侧'][index]+'</h2><strong>PC-0'+(index+2)+'</strong></div>'
+  for(const field of fields){
+    const label = document.createElement('label')
+    label.textContent = field
+    const input = document.createElement('input')
+    input.type = 'number'
+    input.min = '0'
+    input.max = '99999'
+    input.placeholder = '待填'
+    input.setAttribute('aria-label',name+' 架 '+field)
+    label.append(input)
+    card.append(label)
+  }
+  const totals = document.createElement('div')
+  totals.className = 'totals'
+  card.append(totals)
+  racks.append(card)
+}
+function estimate(serial,network,both){
+  return [
+    [serial,network,both].includes(null) ? null : serial+network+both,
+    serial===null || both===null ? null : serial+both,
+    network===null || both===null ? null : network+both
+  ]
+}
+function update(){
+  let invalid = false
+  const counts = Array.from(racks.children,card=>{
+    const values = Array.from(card.querySelectorAll('input'),input=>{
+      if(!input.validity.valid) invalid = true
+      return input.value==='' || !input.validity.valid ? null : Number(input.value)
+    })
+    const demand = estimate(...values)
+    card.querySelector('.totals').innerHTML = metrics.map((label,i)=>metric(label,demand[i]??'—')).join('')
+    return demand
+  })
+  const totals = metrics.map((label,i)=>counts.some(row=>row[i]===null) ? null : counts.reduce((sum,row)=>sum+row[i],0))
+  const labels = ['接收机总数','串口通道总数','接收机网口总数','中心交换机用口']
+  const data = [...totals,totals[2]===null ? null : totals[2]+4]
+  document.getElementById('result').innerHTML = labels.map((label,i)=>'<div>'+metric(label,data[i]??'—')+'</div>').join('')
+  const summary = document.getElementById('summary')
+  summary.className = invalid ? 'warn' : ''
+  if(invalid) summary.textContent = '请填写 0 至 99999 的整数。'
+  else if(totals.includes(null)) summary.textContent = '请补齐三架数量。横线表示该项还缺数据。'
+  else {
+    const [a,b,c] = counts.map(row=>row[2])
+    summary.textContent = '若改为三台交换机，A 架需 '+(a+2)+' 口，B 架需 '+(b+4)+' 口，C 架需 '+(c+2)+' 口。已含各架电脑、管理电脑和两条架间连接的两端。'
+  }
+}
+if(!racks.children.length) names.forEach(buildRack)
+racks.addEventListener('input',update)
+document.getElementById('save').onclick = ()=>{
+  const copy = document.documentElement.cloneNode(true)
+  const inputs = document.querySelectorAll('input')
+  for(const input of inputs) if(!input.reportValidity()) return
+  copy.querySelectorAll('input').forEach((input,index)=>input.setAttribute('value',inputs[index].value))
+  const file = new Blob(['<!doctype html>\n',copy.outerHTML],{type:'text/html;charset=utf-8'})
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(file)
+  link.download = '接收机部署规划-'+new Date().toISOString().slice(0,10)+'.html'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+}
+update()
+</script>
+</body>
+</html>

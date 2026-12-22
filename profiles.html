@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>设备档案 · ReceiverHub</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f8;color:#153047;font:14px/1.65 'Microsoft YaHei',sans-serif}
+header{background:#112e40;color:white}nav,main{max-width:1280px;margin:auto;padding:18px 28px}
+nav,.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+a{color:#adf1df;text-decoration:none}strong{font-size:18px}h1{font-size:26px;margin:6px 0 18px}h2{margin:0;font-size:19px}
+.layout{display:grid;grid-template-columns:300px 1fr;gap:20px}form,aside{padding:20px;background:white;border:1px solid #dbe4eb;border-radius:14px;min-width:0}
+aside{align-self:start;padding:14px}input,textarea,button{border:1px solid #cbd9e1;background:white;border-radius:8px;color:inherit;font:inherit;padding:9px 12px}
+input,textarea{width:100%;margin-top:4px}textarea{resize:vertical}label{display:block;font-weight:600}label input,label textarea{font-weight:400}
+button{cursor:pointer}button:hover{border-color:#0a8268}button:disabled{opacity:.55;cursor:default}
+#list button{display:block;text-align:left;width:100%;margin-top:9px;border-color:transparent;overflow-wrap:anywhere}
+#list button:hover,#list button.current{background:#e6f5f1;color:#006754;border-color:#a1d6c8}
+small,#details{display:block;color:#5d7788;font-size:13px;white-space:pre-line;overflow-wrap:anywhere}
+#details{margin:8px 0 18px;padding:12px;background:#f2f7fa;border-radius:8px}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:14px}.wide{grid-column:1/-1}
+.actions{position:sticky;bottom:0;background:white;padding:12px 0;border-top:1px solid #e4edf1;margin-top:18px}
+.primary{background:#006e60;color:white;border-color:#006e60}
+#feedback{max-width:70%;color:#006e60}.warn{color:#a44a10!important}
+@media(max-width:780px){.layout,.fields{grid-template-columns:1fr}#list{max-height:185px;overflow:auto}nav,main{padding:12px}form{padding:14px}}
+</style>
+<header><nav><strong>ReceiverHub　设备档案</strong><a href="/">← 实时看板</a></nav></header>
+<main>
+<h1>设备档案</h1>
+<div class="layout">
+<aside><input type="search" placeholder="搜索设备、SN、项目或用途" id="search" aria-label="搜索档案"><div id="list"></div></aside>
+<form id="profile" hidden>
+<div class="row"><h2 id="title"></h2><small id="state"></small></div>
+<div id="details"></div>
+<div class="fields">
+<label>设备名称<input name="name" required maxlength="40"></label>
+<label>机架 / 位置<input name="position" required maxlength="40" placeholder="例如 A-02-01"></label>
+<label>登记 SN<input name="sn" maxlength="48"></label>
+<label>型号<input name="model" maxlength="100" placeholder="接收机型号"></label>
+<label>项目 / 测试版本<input name="project" maxlength="160"></label>
+<label>设备负责人<input name="contact" maxlength="100" placeholder="负责维护和协调的人员"></label>
+<label class="wide">详细用途<textarea name="purpose" rows="5" maxlength="4000" placeholder="适用场景、测试目标、需要验证的指标及操作步骤"></textarea></label>
+<label>接线和信号源<textarea name="wiring" rows="3" maxlength="1500" placeholder="天线、供电、串口及网络连接"></textarea></label>
+<label>使用限制<textarea name="limits" rows="3" maxlength="1500" placeholder="例如长稳测试期间请勿断电"></textarea></label>
+<label class="wide">看板备注<input name="note" maxlength="120"></label>
+</div>
+<div class="actions row"><span id="feedback" role="status"></span><div><button type="button" id="reload">重新载入</button> <button class="primary" id="commit">保存档案</button></div></div>
+</form></div></main>
+<script>
+const $=id=>document.getElementById(id)
+const form=$('profile')
+let records=[],channels=[],record,dirty=false,saving=false
+function notify(msg,error=false){$('feedback').textContent=msg;$('feedback').className=error?'warn':''}
+function serial(d){return channels.find(c=>c.id.startsWith(d.host+':')&&d.channels.some(p=>p.port===c.port)&&c.live_sn)?.live_sn||d.sn}
+function list(){
+  $('list').replaceChildren()
+  const search=$('search').value.toLowerCase().trim()
+  for(const d of records){
+    if(![d.name,d.sn,serial(d),d.model,d.project,d.purpose,d.contact,d.position,d.id].join(' ').toLowerCase().includes(search))continue
+    const button=document.createElement('button')
+    button.textContent=d.name
+    const small=document.createElement('small')
+    small.textContent=d.position+' · '+(serial(d)||'SN 待核对')
+    button.append(small)
+    if(record?.id===d.id)button.className='current'
+    button.onclick=()=>{if(!saving&&record?.id!==d.id&&discard())select(d)}
+    $('list').append(button)
+  }
+  if(!$('list').childElementCount)$('list').textContent='未找到匹配的设备'
+}
+function discard(){return !dirty||confirm('放弃当前未保存的修改？')}
+function select(d){
+  record=d
+  history.replaceState(null,'','#'+encodeURIComponent(d.id))
+  form.hidden=false
+  $('title').textContent=d.name
+  $('state').textContent='已登记使用人　'+(d.owner||'无')
+  const lines=d.channels.map(p=>{
+    const c=channels.find(row=>row.id===d.host+':'+p.port)
+    return [p.source,d.host+':'+p.port,c?.state,c?.live_sn&&'实测 SN '+c.live_sn,c?.live_version||d.version].filter(Boolean).join('　')
+  })
+  $('details').textContent=lines.join('\n')
+  for(const el of form.elements)if(el.name)el.value=d[el.name]||''
+  dirty=false
+  notify('档案修改会同步到实时看板。')
+  list()
+}
+async function load(){
+  const res=await fetch('/status')
+  if(!res.ok)throw Error()
+  const data=await res.json()
+  records=data.devices
+  channels=data.channels
+  const id=decodeURIComponent(location.hash.slice(1))
+  select(records.find(d=>d.id===id)||records[0])
+}
+form.oninput=()=>{dirty=true;notify('有未保存的修改')}
+$('search').oninput=list
+$('reload').onclick=()=>{if(!saving&&discard())load().catch(()=>notify('重新载入失败',true))}
+form.onsubmit=async event=>{
+  event.preventDefault()
+  if(saving)return
+  const body={...record,...Object.fromEntries(new FormData(form))}
+  saving=true
+  for(const el of form.elements)el.disabled=true
+  try{
+    const res=await fetch('/save',{method:'POST',headers:{'X-Session':'SESSION_TOKEN','Content-Type':'application/json'},body:JSON.stringify(body)})
+    if(res.status===409)return notify('档案已被其他页面更新，请复制当前修改后重新载入。',true)
+    if(!res.ok)throw Error()
+    body.revision++
+    records[records.indexOf(record)]=body
+    select(body)
+    notify('已保存　'+new Date().toLocaleTimeString())
+  }catch{notify('保存未确认，请检查连接和输入内容。',true)}
+  finally{saving=false;for(const el of form.elements)el.disabled=false}
+}
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=''}}
+load().catch(()=>{$('list').textContent='无法加载档案，请检查 ReceiverHub 服务。'})
+</script></html>

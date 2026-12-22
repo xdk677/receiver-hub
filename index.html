@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ReceiverHub · 设备使用看板</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f2f5f8;color:#152f42;font:15px/1.6 "Microsoft YaHei",sans-serif}
+main,nav{max-width:1220px;margin:auto;padding:0 28px}
+header{background:#112e40;color:white}
+nav,.row,.title,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+nav{padding-block:16px}nav strong{letter-spacing:1px;font-size:17px}
+nav a{color:#caf3ea;text-decoration:none}nav a:hover{text-decoration:underline}
+.logo{display:inline-block;color:#60dbc2;font:bold 20px Consolas;margin-right:10px}
+h1,h2,h3,p{margin:0}h1{font-size:28px}h2{font-size:21px}h3{font-size:16px}
+small,p,footer,.muted{color:#607686;font-size:13px}
+.title{margin:25px 0 16px}.title p{margin-top:3px}
+.stats,#devices{display:grid;gap:16px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.stats>div,article,section,dialog{background:white;border:1px solid #dae3ea;border-radius:14px;box-shadow:0 3px 9px #15324a05;padding:18px 22px}
+.stats>div{padding:14px 22px;color:#526777;font-size:14px}
+.stats strong{display:block;font:600 29px/1.4 Consolas,monospace;color:#15354d}
+.stats>div:first-child strong{color:#007a63}
+#devices{grid-template-columns:1fr 1fr;margin:18px 0}
+article{min-width:0;display:flex;flex-direction:column;overflow-wrap:anywhere}
+.device{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.tag{display:inline-flex;align-items:center;gap:7px;font-size:13px;padding:3px 10px;border-radius:18px;background:#fdf0db;color:#95540b}
+.tag:before{content:'';display:inline-block;height:7px;width:7px;border-radius:50%;background:currentColor}
+.ok{background:#def6ef;color:#00735c}.off{color:#6a7789;background:#edf1f5}
+button,input{font:inherit;color:inherit;border:1px solid #cedae2;background:white;border-radius:7px;padding:6px 12px}
+button{cursor:pointer;font-size:13px}button:disabled{opacity:.48;cursor:default}.identity{margin-block:5px}button:hover{border-color:#108570;color:#087961}
+.meta{margin:9px 0 4px;font:14px/1.7 Consolas,monospace;color:#445e72}
+.note{color:#455964;margin:4px 0}
+.port{border-top:1px solid #e6edf2;padding:14px 0 8px;margin-top:8px}
+.port strong,.rate,time{font:600 15px Consolas,monospace}.port strong{font-size:17px}
+.rate{color:#0a7667}
+canvas{width:100%;height:58px;display:block;background:linear-gradient(#f7fafc,#f4f8fa);margin:10px 0 6px;border-radius:7px}
+.tags{font:12px/1.6 Consolas,monospace;color:#41657b}
+.location{margin-top:auto;padding-top:12px;color:#5e7181;font-size:14px}
+#events{max-height:165px;overflow:auto;margin-top:8px}
+.log{padding:7px 0;border-top:1px solid #edf1f4;font-size:14px}
+time{font-size:13px;color:#638092;margin-right:18px}
+footer{padding:16px 0 30px}footer button{background:transparent}
+dialog{width:min(430px,94vw);color:#152f42}dialog::backdrop{background:#122c4266}
+label{display:block;margin:14px 0}input:not([type=checkbox]){display:block;width:100%;margin-top:4px}
+.save{background:#006f60;color:white}.save:hover{background:#005d50;color:white}
+[hidden]{display:none!important}
+@media(max-width:850px){#devices{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}main,nav{padding-inline:14px}.stats>div,article,section{padding:14px}.stats strong{font-size:23px}.stats,#devices{gap:10px}}
+
+main,nav{max-width:1480px}
+body{background:#f0f4f7;font-size:14px}
+article{padding:16px 18px}
+#devices{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
+.stats{grid-template-columns:repeat(5,minmax(0,1fr))}
+.stats>div:nth-child(2) strong,.busy{color:#1855b2}
+.busy{background:#e5efff}
+.assigned{border-top:3px solid #437de1;padding-top:14px}
+.assignment{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+h2{font-size:18px}
+.meta{font-size:13px;line-height:1.5}
+.ports .port{padding:10px 0 3px}
+canvas{height:34px;margin:5px 0}
+.tags{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}
+.tabs button[aria-pressed=true]{background:#163c51;color:white;border-color:#163c51}
+#agent{font-size:13px}
+#bridge{color:#99dccc;font-size:13px}
+#devices .row{gap:6px}
+@media(max-width:1180px){#devices{grid-template-columns:1fr 1fr}.stats>div{padding:12px}}
+@media(max-width:800px){#devices{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.stats>div:last-child{grid-column:span 2}}
+
+.tags{white-space:normal;overflow-wrap:anywhere;line-height:1.7}
+#frames{width:min(650px,96vw)}
+#frames table{width:100%;border-collapse:collapse;font-size:14px;margin-top:12px}
+#frames th,#frames td{text-align:right;padding:6px;border-bottom:1px solid #e4ecf1;font-variant-numeric:tabular-nums}
+#frames th:first-child,#frames td:first-child{text-align:left}
+#frames tr:first-child td{color:#006f60;font-weight:600}
+.inspect{color:#087868;padding:2px 7px;font-size:12px}
+</style>
+<header><nav><strong><span class="logo">▂▅▇</span>ReceiverHub　<span id="bridge">SerialLanBridge</span></strong><div class="row"><button id="analyze">打开数据分析</button><a href="/profiles">设备档案</a><a href="/plan" target="_blank">机架部署规划 ↗</a></div></nav></header>
+<main>
+<div class="title"><div><h1>设备使用看板</h1><p>工作电脑　·　<span id="agent"></span></p></div><span class="tag" id="live">正在连接</span></div>
+<div id="content" hidden>
+<div class="stats"><div>在线设备 / 已登记<strong id="online"></strong></div><div>使用中<strong id="busy"></strong></div><div>占用未知<strong id="unknown"></strong></div><div>有数据 / 总通道<strong id="links"></strong></div><div>接收总速率<strong id="speed"></strong></div></div>
+<div class="tabs" id="filters"></div>
+<div id="devices"></div><p id="empty" hidden>当前筛选条件下没有设备。</p>
+<section><div class="row"><h3>状态记录</h3><small>本次运行 · 最近 100 条</small></div><div id="events"></div></section>
+</div>
+<footer><div>近 6 秒收到数据即计为在线。使用中表示有额外 TCP 客户端或已登记使用人，客户端 IP 仅代表连接来源。<br>远端占用需在采集电脑运行 RackAgent.exe，超过 7 秒未上报即为未知。曲线为最近 60 秒各通道速率。</div><button id="stop">停止看板</button></footer>
+</main>
+<dialog id="frames"><div class="row"><h2 id="stream"></h2><button onclick="$('frames').close()">关闭</button></div>
+<p>近 15 秒 · 按字节数排序 · 二进制数字为消息 ID</p>
+<table><thead><tr><th>报文</th><th>帧数</th><th>Hz</th><th>接收速率</th><th>流量占比</th></tr></thead><tbody id="counts"></tbody></table><div style="margin:16px 0 8px" class="row"><button id="capture" class="save">分析最近数据</button><small>保存最近 15 秒原始 DAT，每通道最多 8 MiB</small></div><small id="result" style="overflow-wrap:anywhere"></small></dialog>
+<dialog id="edit"><form id="form">
+<h2>设备与使用登记</h2><p id="endpoint"></p>
+<label>使用人<input id="owner" maxlength="40" placeholder="填写姓名登记，清空即释放登记"></label>
+<label>设备名称<input id="alias" required maxlength="40"></label>
+<label>位置<input id="position" required maxlength="40" placeholder="例如 A-02-01"></label>
+<label>SN / BatchNum<input id="sn" maxlength="48" placeholder="待核对"></label>
+<label>备注<input id="note" maxlength="120" placeholder="测试项目、预计结束时间等"></label>
+<label><input id="active" type="checkbox"> 启用数据监测</label>
+<p>登记只更新看板。释放登记后仍有客户端连接的设备，继续显示使用中。</p><br>
+<div class="row"><button type="button" id="cancel">取消</button><button class="save">保存</button></div>
+</form></dialog>
+<script>
+const $=id=>document.getElementById(id)
+const escapeText=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const rate=n=>n>=1024?(n/1024).toFixed(1)+' KiB/s':n+' B/s'
+const good=c=>c.state==='有数据'
+const badge=(s,style='')=>'<span class="tag '+style+'">'+s+'</span>'
+let current, stopped=false
+function graph(canvas,values){
+  const w=canvas.width=Math.round(canvas.clientWidth*2), h=canvas.height=116
+  const ctx=canvas.getContext('2d'), max=Math.max(1,...values)*1.12
+  ctx.beginPath()
+  values.forEach((v,i)=>ctx.lineTo(i*w/(values.length-1),h-4-v*(h-6)/max))
+  ctx.lineWidth=3
+  ctx.strokeStyle='#0c9982'
+  ctx.stroke()
+  ctx.lineTo(w,h)
+  ctx.lineTo(0,h)
+  ctx.fillStyle='#25b99b26'
+  ctx.fill()
+}
+let filter='全部设备', editing
+const filters=['全部设备','使用中','空闲','不可用','占用未知','数据异常','本机','远端']
+filters.forEach(name=>{
+  const button=document.createElement('button')
+  button.textContent=name
+  button.onclick=()=>{filter=name;render(current)}
+  $('filters').append(button)
+})
+let selectedChannel
+function redrawFrames(){
+  const c=current.channels.find(row=>row.id===selectedChannel)
+  if(!c)return
+  $('stream').textContent=c.com+' · TCP '+c.port
+  $('counts').innerHTML=(c.traffic||[]).map(r=>'<tr><td>'+escapeText(r.label?r.label+' · '+r.name:r.name)+'</td><td>'+r.count+'</td><td>'+r.hz+'</td><td>'+rate(r.speed)+'</td><td>'+r.percent+'%</td></tr>').join('')||'<tr><td colspan="5">等待报文</td></tr>'
+}
+$('devices').addEventListener('click',event=>{
+  if(!event.target.dataset.channel)return
+  $('result').textContent=''
+  selectedChannel=event.target.dataset.channel
+  redrawFrames()
+  $('frames').showModal()
+})
+function portHTML(c){
+  const messages=(c.traffic||[]).map(r=>r.label||r.name).filter(name=>!['未识别','校验失败'].includes(name))
+  const last=c.last===null?'未收到数据':c.last===0?'刚刚收到':'上次接收 '+c.last+' 秒前'
+  const source=escapeText(c.com)+(c.baud?' · '+c.baud:'')
+  const clients=c.clients===null?'客户端未知':c.clients.length+' 个客户端'
+  return '<div class="port"><div class="row"><strong>'+source+'</strong>'+badge(c.state,good(c)?'ok':c.state==='已暂停'?'off':'')+'</div>'+
+    '<div class="row"><small>TCP '+c.port+' · '+clients+'</small><span class="rate">'+rate(c.rates.at(-1))+'</span></div>'+
+    '<canvas id="chart'+c.id+'"></canvas><div class="row"><small>'+last+'</small><button class="inspect" data-channel="'+escapeText(c.id)+'">报文明细 · '+messages.length+' 种</button></div><div class="tags">'+escapeText(messages.join(' · '))+'</div></div>'
+}
+function useState(d,ports){
+  const ips=ports.flatMap(c=>c.clients||[])
+  const unknown=ports.some(c=>c.clients===null)
+  const state=d.owner||ips.length?'使用中':unknown?'占用未知':d.available?'空闲':'不可用'
+  const desc=[]
+  if(d.owner)desc.push('登记 '+d.owner)
+  if(ips.length)desc.push(ips.length+' 个连接 · '+[...new Set(ips)].join('、'))
+  if(unknown)desc.push(d.host==='127.0.0.1'?'等待本机监听':'等待占用上报')
+  return {state,desc:desc.join(' · ')}
+}
+function render(data){
+  current=data
+  if($('frames').open)redrawFrames()
+  $('content').hidden=false
+  $('live').className='tag ok'
+  $('live').textContent='每秒更新 · '+data.time
+  $('agent').textContent=data.agent
+  $('analyze').textContent=data.analysis?'数据分析 · KB-00115':'分析包未就绪'
+  $('analyze').disabled=!data.analysis
+  $('capture').hidden=!data.analysis
+  $('stop').hidden=data.native
+  $('bridge').textContent=data.native?'内置 SerialLanBridge':'已接入现有 SerialLanBridge'
+  for(const b of $('filters').children){b.hidden=b.textContent==='远端'&&!data.remote;b.setAttribute('aria-pressed',b.textContent===filter)}
+  const channels=data.channels
+  let count=0,busy=0,unknown=0,shown=0
+  data.devices.forEach((d,i)=>{
+    const ports=channels.filter(c=>d.channels.some(p=>c.id===d.host+':'+p.port))
+    const n=ports.filter(good).length
+    const usage=useState(d,ports)
+    const local=d.host==='127.0.0.1'
+    if(n) count++
+    if(usage.state==='使用中')busy++
+    if(usage.state==='占用未知')unknown++
+    const state=!d.active?'暂停监测':!n?'暂无数据':n===ports.length?'在线':'部分通道异常'
+    let card=$('card'+i)
+    if(!card){
+      card=document.createElement('article')
+      card.id='card'+i
+      card.innerHTML='<div class="row"><div class="device"></div><button>登记 / 管理</button></div><div class="assignment"></div><div class="meta"></div><p class="note"></p><div class="ports"></div><div class="row location"><span></span><a style="color:#007565">编辑档案</a></div>'
+      card.querySelector('button').onclick=()=>editDevice(i)
+      $('devices').append(card)
+    }
+    card.hidden=!['全部设备',usage.state,local?'本机':'远端',d.active&&n<ports.length?'数据异常':''].includes(filter)
+    if(card.hidden)return
+    shown++
+    card.className=usage.state==='使用中'?'assigned':''
+    card.querySelector('.device').innerHTML='<h2>'+escapeText(d.name)+'</h2>'+badge(state,!d.active?'off':n===ports.length?'ok':'')
+    card.querySelector('.assignment').innerHTML=badge(usage.state,usage.state==='使用中'?'busy':usage.state==='空闲'?'ok':'off')+'<small>'+escapeText(usage.desc)+'</small>'
+    const network=ports.find(c=>!c.baud)
+    if(network){
+      let controls=card.querySelector('.identity')
+      if(!controls){
+        controls=document.createElement('div')
+        controls.className='row identity'
+        controls.innerHTML='<button>查询版本和 SN</button><small></small>'
+        card.querySelector('.meta').after(controls)
+      }
+      const button=controls.querySelector('button')
+      button.disabled=(data.native&&local)||network.pending||usage.state==='使用中'||!d.active||['转发未连接','远端未监听','待核对映射'].includes(network.state)
+      controls.querySelector('small').textContent=(data.native&&local?'请在网桥窗口查询':network.query)||(usage.state==='使用中'?'释放使用后可查询':'')
+      button.onclick=async()=>{
+        const unknown=network.clients===null
+        if(unknown&&!confirm('当前无法核对远端占用。请确认设备空闲，并允许向这台设备发送 LOG VERSION 和 SETBOARDINFO 查询。'))return
+        button.disabled=true
+        try{await post('/query',{id:network.id,confirmed:unknown})}
+        catch{alert('查询暂不可用，请核对设备连接和占用状态后刷新。')}
+      }
+    }
+    const actual=ports.find(c=>c.live_sn)
+    const changed=ports.some(c=>c.live_sn&&d.sn&&c.live_sn!==d.sn)
+    const serial=actual?actual.live_sn:d.sn
+    const version=ports.find(c=>c.live_version)?.live_version||d.version
+    card.querySelector('.meta').textContent=[actual?'实测 SN':'登记 SN',serial||'待核对',d.board,version].filter(Boolean).join('  ')
+    card.querySelector('.note').textContent=(changed?'SN 与登记不符，请核对。 ':'')+[d.purpose?.slice(0,60),d.note].filter(Boolean).join(' · ')
+    card.querySelector('.location a').href='/profiles#'+encodeURIComponent(d.id)
+    card.querySelector('.location span').textContent=d.position+'　·　'+(local?'127.0.0.1':d.host)
+    card.querySelector('.ports').innerHTML=ports.map(portHTML).join('')
+    ports.forEach(c=>graph($('chart'+c.id),c.rates))
+  })
+  $('empty').hidden=shown>0
+  $('online').textContent=count+' / '+data.devices.length
+  $('busy').textContent=busy
+  $('unknown').textContent=unknown
+  $('links').textContent=channels.filter(good).length+' / '+channels.length
+  $('speed').textContent=rate(channels.reduce((sum,c)=>sum+c.rates.at(-1),0))
+  $('events').innerHTML=data.events.map(([time,msg])=>'<div class="log"><time>'+time+'</time>'+escapeText(msg)+'</div>').join('')||'正在检查接收通道'
+}
+function editDevice(index){
+  const d=current.devices[index]
+  editing=d
+  $('sn').value=d.sn
+  $('endpoint').textContent=d.host+' · '+d.channels.map(c=>c.port).join(' / ')
+  $('owner').value=d.owner
+  $('alias').value=d.name
+  $('position').value=d.position
+  $('note').value=d.note
+  $('active').checked=d.active
+  $('edit').showModal()
+}
+async function post(path,data){
+  const res=await fetch(path,{method:'POST',headers:{'X-Session':'SESSION_TOKEN','Content-Type':'application/json'},body:JSON.stringify(data)})
+  if(!res.ok) throw Error()
+  return res.json()
+}
+$('analyze').onclick=()=>post('/analyze',{}).catch(()=>alert('无法打开 KB-00115，请检查数据分析应用包目录。'))
+$('capture').onclick=async()=>{
+  const id=selectedChannel
+  $('capture').disabled=true
+  try{
+    const data=await post('/analyze',{id})
+    if(selectedChannel===id)$('result').textContent='已打开分析程序，点击“执行”生成 MAT。样本路径 '+data.path
+  }catch{$('result').textContent='请确认通道有数据且 KB-00115 可用。'}
+  finally{$('capture').disabled=false}
+}
+$('cancel').onclick=()=>$('edit').close()
+$('form').onsubmit=async event=>{
+  event.preventDefault()
+  try{
+    await post('/save',{id:editing.id,revision:editing.revision,owner:$('owner').value,sn:$('sn').value,name:$('alias').value,position:$('position').value,note:$('note').value,active:$('active').checked})
+    $('edit').close()
+  }catch{alert('保存失败，请检查名称、位置或其他页面的更改，刷新后重试。')}
+}
+function disconnected(msg){
+  $('live').className='tag'
+  $('live').textContent=msg
+  $('content').hidden=true
+}
+$('stop').onclick=async()=>{
+  if(!confirm('停止本机看板的后台监测？重新启动请运行“ReceiverHub.exe”。'))return
+  try{
+    await post('/stop',{})
+    stopped=true
+    $('stop').hidden=true
+    disconnected('已停止 · 运行ReceiverHub.exe 可重新开启')
+  }catch{alert('服务未响应，请刷新后重试。')}
+}
+async function poll(){
+  const controller=new AbortController()
+  const timer=setTimeout(()=>controller.abort(),2500)
+  try{
+    const res=await fetch('/status',{signal:controller.signal})
+    const data=await res.json()
+    if(!stopped)render(data)
+  }catch{if(!stopped)disconnected('监测服务失联 · 正在重连')}
+  finally{
+    clearTimeout(timer)
+    if(!stopped)setTimeout(poll,1000)
+  }
+}
+poll()
+</script>
+</html>
