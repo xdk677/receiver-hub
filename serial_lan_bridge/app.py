@@ -411,6 +411,7 @@ class DeviceDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
+    station_sync = None
     hub_update = None
     hub_payload = None
 
@@ -419,6 +420,16 @@ class MainWindow(QMainWindow):
         from PyQt5.QtCore import QTimer
 
         self.store = store
+        if self.station_sync is not None:
+            from PyQt5.QtWidgets import QLabel
+
+            self.station_label = QLabel(self.station_sync.status)
+            self.statusBar().addPermanentWidget(self.station_label)
+            self.station_timer = QTimer(self)
+            self.station_timer.timeout.connect(
+                lambda: self.station_label.setText(self.station_sync.status)
+            )
+            self.station_timer.start(1500)
         self.profiles = list(profiles)
         self.bridges: dict[str, DeviceBridge | TcpRelayBridge] = {}
         self.live_snapshots: dict[str, BridgeSnapshot] = {}

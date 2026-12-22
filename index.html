@@ -92,7 +92,7 @@ article{align-self:start}.life-actions{display:flex;gap:7px;flex-wrap:wrap;margi
 <div id="devices"></div><p id="empty" hidden>当前筛选条件下没有设备。</p>
 <section><div class="row"><h3>状态记录</h3><small>本次运行 · 最近 100 条</small></div><div id="events"></div></section>
 </div>
-<footer><div>近 6 秒收到数据即计为在线。使用中表示有额外 TCP 客户端或已登记使用人，客户端 IP 仅代表连接来源。<br>远端占用需在采集电脑运行 RackAgent.exe，超过 7 秒未上报即为未知。曲线为最近 60 秒各通道速率。</div><button id="stop">停止看板</button></footer>
+<footer><div>近 6 秒收到数据即计为在线。使用中表示有额外 TCP 客户端或已登记使用人，客户端 IP 仅代表连接来源。<br>远端由站点网桥或旧版 RackAgent 上报，超过 7 秒未更新即为未知。曲线为最近 60 秒各通道速率。</div><button id="stop">停止看板</button></footer>
 </main>
 <dialog id="frames"><div class="row"><h2 id="stream"></h2><button onclick="$('frames').close()">关闭</button></div>
 <p>近 15 秒 · 按字节数排序 · 二进制数字为消息 ID</p>

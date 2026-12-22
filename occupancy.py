@@ -62,16 +62,19 @@ def local_clients(rows, ports):
     return clients
 
 
-def report(rows):
-    monitored = set(REMOTE_PORTS)
+def report(rows, *, bridge_pid=None, config=None):
+    monitored = set(REMOTE_PORTS) if bridge_pid is None else set()
     from serial_lan_bridge.config import default_config_path
 
     try:
-        entries = json.loads(default_config_path().read_text(encoding="utf-8-sig"))["devices"]
-        if SITE.get("discover_bridge"):
+        payload = json.loads((config or default_config_path()).read_text(encoding="utf-8-sig"))
+        entries = payload["devices"] if isinstance(payload, dict) else payload
+        if bridge_pid is not None or SITE.get("discover_bridge"):
             monitored = {int(d["tcp_port"]) for d in entries}
     except (ValueError, OSError, KeyError, TypeError):
         entries = None
+    if bridge_pid is not None:
+        rows = [row for row in rows if row[5] == bridge_pid]
     ports = {p: [] for state, _, p, _, _, _ in rows if state == 2 and p in monitored}
     for state, _, port, addr, peer, _ in rows:
         if state == 5 and port in ports:

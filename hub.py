@@ -605,6 +605,44 @@ def pair(data):
     return True
 
 
+PACKAGE_LOCK = threading.Lock()
+
+
+def bridge_package(data):
+    """One private distribution per site. Never include the central ledger."""
+    if not CENTRAL[0]:
+        raise ValueError("请先在 site.json 填写 central_ip 并重启平台")
+    program = ROOT / "SerialLanBridge-Hub-v1.2.0.exe"
+    if not program.is_file():
+        program = ROOT / "SerialLanBridge-Hub.exe"
+    if not program.is_file() or KEY_FILE.stat().st_size != 32:
+        raise ValueError("请检查新版网桥程序和配对密钥")
+    cfg = dict(
+        central_ip=CENTRAL[0],
+        remote_ip="",
+        remote_ports=[],
+        web_port=ADDRESS[1],
+        integrated_bridge=False,
+        analysis_dir="",
+        discover_bridge=True,
+        bridge_auto_join=True,
+    )
+    folder = ROOT / "private-agents"
+    folder.mkdir(exist_ok=True)
+    target = folder / "SerialLanBridge-Auto.zip"
+    with PACKAGE_LOCK:
+        temp = target.with_suffix(".tmp")
+        try:
+            with zipfile.ZipFile(temp, "w") as z:
+                z.write(program, "SerialLanBridge-Hub.exe")
+                z.write(KEY_FILE, "pairing.key")
+                z.writestr("site.json", json.dumps(cfg, indent=2))
+            temp.replace(target)
+        finally:
+            temp.unlink(missing_ok=True)
+    return True
+
+
 def add_device(data):
     with LOCK:
         link = binding(data, None)
@@ -651,6 +689,7 @@ def discovery(now):
         bauds = local_bauds if local else report.get("_bauds", {})
         result[host] = dict(
             status="本机" if local else agent_status(now, host),
+            integrated=report.get("_bridge") == host,
             channels=[
                 dict(
                     source=source,
@@ -672,6 +711,25 @@ def discovery(now):
     return result
 
 
+def accept_report(data, host, key, previous):
+    result = decode(data, key, previous.get(host, 0))
+    if not result:
+        return False
+    stamp, ports = result
+    if not isinstance(ports, dict):
+        return False
+    if "_bridge" in ports:
+        if ports["_bridge"] != host:
+            return False
+        if host not in stations:
+            register_station(dict(host=host))
+    elif host not in stations:
+        return False
+    previous[host] = stamp
+    publish(ports, "UDP", host)
+    return True
+
+
 def read_agent():
     global agent_message
     key = KEY_FILE.read_bytes()
@@ -688,14 +746,8 @@ def read_agent():
             while not STOP.is_set():
                 try:
                     data, source = udp.recvfrom(16384)
-                    if source[0] not in stations:
+                    if not accept_report(data, source[0], key, previous):
                         continue
-                    result = decode(data, key, previous.get(source[0], 0))
-                    if not result:
-                        agent_message = "UDP 上报未通过校验，请核对配对程序和两端时间"
-                        continue
-                    previous[source[0]], ports = result
-                    publish(ports, "UDP", source[0])
                     udp.sendto(hmac.digest(key, b"ack" + data, "sha256"), source)
                 except (OSError, ValueError, TypeError):
                     continue
@@ -730,8 +782,9 @@ def agent_status(now, host=None):
         return "　".join(x + " " + agent_status(now, x) for x in sorted(stations)) or "本机模式"
     if fresh(host, now):
         stamp, _, transport = reports[host]
-        return f"采集在线 · {transport} · {int(now - stamp)} 秒前"
-    return ("上报超时" if host in reports else agent_message) + " · 检查 RackAgent"
+        label = "网桥直连" if reports[host][1].get("_bridge") == host else "采集在线"
+        return f"{label} · {transport} · {int(now - stamp)} 秒前"
+    return ("上报超时" if host in reports else agent_message) + " · 检查网桥或旧版采集端"
 
 
 def native_update(profiles):
@@ -1160,6 +1213,7 @@ class Handler(BaseHTTPRequestHandler):
             "/add": add_device,
             "/station": register_station,
             "/pair": pair,
+            "/bridge-package": bridge_package,
         }
         if self.path not in actions:
             return self.send_error(404)

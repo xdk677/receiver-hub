@@ -36,10 +36,12 @@ dialog form{border:0;padding:0}
 #strip{background:#fff4e2;padding:10px;color:#90500e;margin-bottom:14px;border-radius:8px}
 #details{overflow-wrap:anywhere}
 @media(max-width:650px){.channel{grid-template-columns:1fr 1fr}dialog{padding:14px}.bar button{font-size:13px}}
+#joinGuide,#exportResult{background:#edf8f4;color:#075e54;border-radius:10px;margin:12px 0;padding:12px 15px;overflow-wrap:anywhere}
+#joinGuide .bar{margin:6px 0 0}#joined:empty{display:none}details{margin:8px 0 12px}summary{cursor:pointer;color:#506c7c}
 </style>
 <header><nav><strong>ReceiverHub　设备资产库</strong><a href="/">← 实时看板</a></nav></header>
 <main>
-<div class="row"><h1>设备资产库</h1><div class="bar"><button id="allHistory">全部变更履历</button><button class="primary" id="add">＋ 添加设备 / 自动扫描</button></div></div><p id="lan"></p>
+<div class="row"><h1>设备资产库</h1><div class="bar"><button id="exportBridge" title="同一站点内的所有转发电脑共用">生成站点网桥包</button><button id="allHistory">全部变更履历</button><button class="primary" id="add">＋ 添加设备 / 自动扫描</button></div></div><p id="lan"></p><p role="status" id="exportResult" hidden></p>
 <div class="layout">
 <aside><select id="scope" aria-label="设备状态"><option value="">全部状态</option><option>在架</option><option>映射已移除</option><option>已下架</option><option>维修中</option><option>已报废</option></select><input type="search" placeholder="名称、SN、客户、项目或固件" id="search" aria-label="搜索档案"><div id="list"></div></aside>
 <form id="profile" hidden>
@@ -69,7 +71,8 @@ dialog form{border:0;padding:0}
 <h2 id="heading"></h2><p id="info"></p>
 <div id="newHardware" hidden><label>新设备名称<input id="newName" placeholder="如 接收机 01" maxlength="40"></label><label>新设备 SN<input id="newSN" maxlength="48"></label></div>
 <div id="binding" hidden><label>机架位置<input id="place" maxlength="40"></label><label>采集电脑<select id="machine"></select></label>
-<div class="bar"><input id="newHost" placeholder="新采集电脑的局域网 IP" style="width:235px"><button type="button" id="station">登记电脑</button><button type="button" id="pair">生成配对包</button><button type="button" id="rescan">立即扫描</button></div><small id="suggestions"></small><div class="bar" id="found"></div><div id="rows"></div><button type="button" id="addPort">添加通道</button></div>
+<div id="joinGuide"><b>新电脑自动接入</b><br>把同一份站点网桥包解压到各转发电脑，启动 SerialLanBridge-Hub.exe。等待状态栏显示在线后，在上方选择电脑。<div class="bar"><button type="button" id="getBridge">生成站点网桥包</button><button type="button" id="rescan">立即扫描</button></div><small id="packageMsg" role="status"></small><div id="joined" class="bar" aria-live="polite"></div></div>
+<details><summary>手动登记电脑 / 旧版 RackAgent</summary><div class="bar"><input id="newHost" placeholder="新采集电脑的局域网 IP" style="width:235px"><button type="button" id="station">登记电脑</button><button type="button" id="pair">生成旧版配对包</button></div></details><small id="suggestions"></small><div class="bar" id="found"></div><div id="rows"></div><button type="button" id="addPort">添加通道</button></div>
 <label>原因 / 说明<input id="reason" maxlength="400"></label><label>操作人<input id="actor" maxlength="60" placeholder="默认记录当前 Windows 用户"></label>
 <p class="warn" id="problem"></p>
 <div class="row"><button type="button" id="cancelAction">取消</button><button id="go" class="primary">确认</button></div></form></dialog>
@@ -158,6 +161,7 @@ function run(a){
  $('go').textContent='确认'+a
  $('rows').replaceChildren()
  if(bind){
+  $('joined').replaceChildren();$('packageMsg').textContent=''
   refreshHosts(add?localStorage.getItem('lastHost'):record.host)
   if(!add)record.channels.forEach(row)
   scan()
@@ -174,15 +178,27 @@ function row(c={}){
  }
  div.append(button('移除',()=>div.remove()));$('rows').append(div)
 }
+async function exportBridge(output){
+ const buttons=[$('exportBridge'),$('getBridge')]
+ buttons.forEach(b=>b.disabled=true)
+ output.hidden=false;output.textContent='正在生成站点网桥包…'
+ try{
+  await api('/bridge-package',{})
+  output.textContent='已生成程序目录下的 private-agents/SerialLanBridge-Auto.zip。这个包含站点密钥，仅限本站点内部使用。解压后运行网桥即可，原有 RackAgent 请先退出。'
+ }catch(e){output.textContent=e.message}
+ finally{buttons.forEach(b=>b.disabled=false)}
+}
+$('exportBridge').onclick=()=>exportBridge($('exportResult'))
+$('getBridge').onclick=()=>exportBridge($('packageMsg'))
 function refreshHosts(host){
- $('machine').replaceChildren(...Object.keys(data.stations).map(h=>new Option(h==='127.0.0.1'?'本机 · '+h:h,h)))
+ $('machine').replaceChildren(...Object.keys(data.stations).map(h=>new Option(h==='127.0.0.1'?'本机 · '+h:h+(data.stations[h].integrated?' · 网桥直连':''),h)))
  if(data.stations[host])$('machine').value=host
 }
 function scan(){
  const host=$('machine').value,station=data.stations[host]
  if(!station)return
  $('pair').hidden=host==='127.0.0.1'
- $('suggestions').textContent=station.status+' · '+station.channels.length+' 个映射'+(!station.channels.length?'。远端首次接入请先生成配对包，在对应电脑解压并运行新版 RackAgent.exe。':'')
+ $('suggestions').textContent=station.status+' · '+station.channels.length+' 个映射'+(!station.channels.length?'。请检查网桥是否运行并已添加设备映射。':'')
  $('found').replaceChildren(...station.channels.map(c=>{
   const b=button([c.source,'TCP '+c.port,c.assigned||(!c.listening?'未监听':'＋ 添加')].join(' · '),()=>{
    if(!Array.from($('rows').querySelectorAll('[data-key=port]')).some(el=>+el.value===c.port))row(c)
@@ -209,7 +225,19 @@ let scanning=false
 async function poll(){
  if(scanning||!$('life').open||$('binding').hidden||document.hidden)return
  scanning=true
- try{data=await api('/status');scan()}catch{$('suggestions').textContent='刷新失败，等待重试'}finally{scanning=false}
+ try{
+  const next=await api('/status')
+  const host=$('machine').value
+  const arrivals=Object.keys(next.stations).filter(h=>next.stations[h].integrated&&!data.stations[h]?.integrated)
+  const changed=Object.keys(next.stations).some(h=>next.stations[h].integrated!==data.stations[h]?.integrated)
+  data=next
+  if(changed)refreshHosts(host)
+  if(arrivals.length)$('joined').replaceChildren(...arrivals.map(h=>button('发现网桥 '+h+' · 查看通道',()=>{
+    if($('rows').childElementCount&&!confirm('切换电脑会清空尚未提交的通道，继续吗？'))return
+    $('machine').value=h;$('machine').onchange();$('joined').replaceChildren()
+  })))
+  scan()
+ }catch{$('suggestions').textContent='刷新失败，等待重试'}finally{scanning=false}
 }
 setInterval(poll,3000)
 $('rescan').onclick=poll
