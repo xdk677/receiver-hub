@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>设备档案 · ReceiverHub</title>
+<title>设备资产库 · ReceiverHub</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f1f5f8;color:#153047;font:14px/1.65 'Microsoft YaHei',sans-serif}
 header{background:#112e40;color:white}nav,main{max-width:1280px;margin:auto;padding:18px 28px}
@@ -9,7 +9,7 @@ a{color:#adf1df;text-decoration:none}strong{font-size:18px}h1{font-size:26px;mar
 .layout{display:grid;grid-template-columns:300px 1fr;gap:20px}form,aside{padding:20px;background:white;border:1px solid #dbe4eb;border-radius:14px;min-width:0}
 aside{align-self:start;padding:14px}input,textarea,button{border:1px solid #cbd9e1;background:white;border-radius:8px;color:inherit;font:inherit;padding:9px 12px}
 input,textarea{width:100%;margin-top:4px}textarea{resize:vertical}label{display:block;font-weight:600}label input,label textarea{font-weight:400}
-button{cursor:pointer}button:hover{border-color:#0a8268}button:disabled{opacity:.55;cursor:default}
+select{font:inherit;color:inherit;border-radius:8px;border:1px solid #cbd9e1;background:white;padding:9px;width:100%}button{cursor:pointer}button:hover{border-color:#0a8268}button:disabled{opacity:.55;cursor:default}
 #list button{display:block;text-align:left;width:100%;margin-top:9px;border-color:transparent;overflow-wrap:anywhere}
 #list button:hover,#list button.current{background:#e6f5f1;color:#006754;border-color:#a1d6c8}
 small,#details{display:block;color:#5d7788;font-size:13px;white-space:pre-line;overflow-wrap:anywhere}
@@ -19,97 +19,259 @@ small,#details{display:block;color:#5d7788;font-size:13px;white-space:pre-line;o
 .primary{background:#006e60;color:white;border-color:#006e60}
 #feedback{max-width:70%;color:#006e60}.warn{color:#a44a10!important}
 @media(max-width:780px){.layout,.fields{grid-template-columns:1fr}#list{max-height:185px;overflow:auto}nav,main{padding:12px}form{padding:14px}}
+
+select,dialog{border:1px solid #cbd9e1;background:white;border-radius:8px;font:inherit;color:inherit;padding:9px 12px}
+select{width:100%}.bar{margin:12px 0;display:flex;gap:7px;flex-wrap:wrap}
+.bar a{color:#156955}.bar button{padding:6px 10px}
+button.hazard{color:#9c4900;border-color:#edcaa8}
+dialog{width:min(780px,94vw);max-height:88vh;padding:22px}
+dialog::backdrop{background:#102e4066}
+dialog form{border:0;padding:0}
+.channel{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;align-items:end;margin-bottom:8px}
+#timeline{max-height:52vh;overflow:auto}
+.entry{padding:14px 0;border-top:1px solid #e1e9ed;overflow-wrap:anywhere}
+.entry b{color:#00715c}.entry p{margin:4px 0;white-space:pre-wrap}
+#info{padding:12px;background:#ecf7f3;border-radius:8px;margin-bottom:12px}
+[hidden]{display:none!important}input[type=checkbox]{width:auto}
+#strip{background:#fff4e2;padding:10px;color:#90500e;margin-bottom:14px;border-radius:8px}
+#details{overflow-wrap:anywhere}
+@media(max-width:650px){.channel{grid-template-columns:1fr 1fr}dialog{padding:14px}.bar button{font-size:13px}}
 </style>
-<header><nav><strong>ReceiverHub　设备档案</strong><a href="/">← 实时看板</a></nav></header>
+<header><nav><strong>ReceiverHub　设备资产库</strong><a href="/">← 实时看板</a></nav></header>
 <main>
-<h1>设备档案</h1>
+<div class="row"><h1>设备资产库</h1><div class="bar"><button id="allHistory">全部变更履历</button><button class="primary" id="add">＋ 添加设备 / 自动扫描</button></div></div><p id="lan"></p>
 <div class="layout">
-<aside><input type="search" placeholder="搜索设备、SN、项目或用途" id="search" aria-label="搜索档案"><div id="list"></div></aside>
+<aside><select id="scope" aria-label="设备状态"><option value="">全部状态</option><option>在架</option><option>映射已移除</option><option>已下架</option><option>维修中</option><option>已报废</option></select><input type="search" placeholder="名称、SN、客户、项目或固件" id="search" aria-label="搜索档案"><div id="list"></div></aside>
 <form id="profile" hidden>
 <div class="row"><h2 id="title"></h2><small id="state"></small></div>
+<small id="asset"></small><div class="bar" id="actions"></div>
+<div id="strip" hidden></div>
 <div id="details"></div>
 <div class="fields">
 <label>设备名称<input name="name" required maxlength="40"></label>
 <label>机架 / 位置<input name="position" required maxlength="40" placeholder="例如 A-02-01"></label>
 <label>登记 SN<input name="sn" maxlength="48"></label>
 <label>型号<input name="model" maxlength="100" placeholder="接收机型号"></label>
-<label>项目 / 测试版本<input name="project" maxlength="160"></label>
+<label>当前客户<input name="customer" list="customers" maxlength="100" placeholder="填写客户名称"></label>
+<datalist id="customers"></datalist>
+<label>当前固件版本<input name="version" maxlength="100" placeholder="版本号"></label>
+<label>测试项目<input name="project" maxlength="160"></label>
 <label>设备负责人<input name="contact" maxlength="100" placeholder="负责维护和协调的人员"></label>
 <label class="wide">详细用途<textarea name="purpose" rows="5" maxlength="4000" placeholder="适用场景、测试目标、需要验证的指标及操作步骤"></textarea></label>
 <label>接线和信号源<textarea name="wiring" rows="3" maxlength="1500" placeholder="天线、供电、串口及网络连接"></textarea></label>
 <label>使用限制<textarea name="limits" rows="3" maxlength="1500" placeholder="例如长稳测试期间请勿断电"></textarea></label>
 <label class="wide">看板备注<input name="note" maxlength="120"></label>
-</div>
+<label>操作人<input id="operator" maxlength="60" placeholder="留空使用当前 Windows 用户"></label>
+<label style="align-self:center"><input type="checkbox" id="confirmed"> 已确认该固件对应的客户及项目</label></div>
 <div class="actions row"><span id="feedback" role="status"></span><div><button type="button" id="reload">重新载入</button> <button class="primary" id="commit">保存档案</button></div></div>
 </form></div></main>
+<dialog id="life"><form id="change">
+<h2 id="heading"></h2><p id="info"></p>
+<div id="newHardware" hidden><label>新设备名称<input id="newName" placeholder="如 接收机 01" maxlength="40"></label><label>新设备 SN<input id="newSN" maxlength="48"></label></div>
+<div id="binding" hidden><label>机架位置<input id="place" maxlength="40"></label><label>采集电脑<select id="machine"></select></label>
+<div class="bar"><input id="newHost" placeholder="新采集电脑的局域网 IP" style="width:235px"><button type="button" id="station">登记电脑</button><button type="button" id="pair">生成配对包</button><button type="button" id="rescan">立即扫描</button></div><small id="suggestions"></small><div class="bar" id="found"></div><div id="rows"></div><button type="button" id="addPort">添加通道</button></div>
+<label>原因 / 说明<input id="reason" maxlength="400"></label><label>操作人<input id="actor" maxlength="60" placeholder="默认记录当前 Windows 用户"></label>
+<p class="warn" id="problem"></p>
+<div class="row"><button type="button" id="cancelAction">取消</button><button id="go" class="primary">确认</button></div></form></dialog>
+<dialog id="history"><div class="row"><h2 id="historyTitle">设备履历</h2><button onclick="$('history').close()">关闭</button></div>
+<input type="search" id="keyword" placeholder="按 SN、客户、项目、版本、操作人或日期搜索">
+<div class="bar"><label>开始日期<input type="date" id="from"></label><label>结束日期<input type="date" id="to"></label></div>
+<div id="timeline"></div></dialog>
 <script>
-const $=id=>document.getElementById(id)
-const form=$('profile')
-let records=[],channels=[],record,dirty=false,saving=false
-function notify(msg,error=false){$('feedback').textContent=msg;$('feedback').className=error?'warn':''}
-function serial(d){return channels.find(c=>c.id.startsWith(d.host+':')&&d.channels.some(p=>p.port===c.port)&&c.live_sn)?.live_sn||d.sn}
-function list(){
-  $('list').replaceChildren()
-  const search=$('search').value.toLowerCase().trim()
-  for(const d of records){
-    if(![d.name,d.sn,serial(d),d.model,d.project,d.purpose,d.contact,d.position,d.id].join(' ').toLowerCase().includes(search))continue
-    const button=document.createElement('button')
-    button.textContent=d.name
-    const small=document.createElement('small')
-    small.textContent=d.position+' · '+(serial(d)||'SN 待核对')
-    button.append(small)
-    if(record?.id===d.id)button.className='current'
-    button.onclick=()=>{if(!saving&&record?.id!==d.id&&discard())select(d)}
-    $('list').append(button)
-  }
-  if(!$('list').childElementCount)$('list').textContent='未找到匹配的设备'
+
+const $=id=>document.getElementById(id),form=$('profile'),params=new URLSearchParams(location.search)
+let data,record,dirty=false,saving=false,action='',entries=[],selectedId=decodeURIComponent(location.hash.slice(1))
+const text=(tag,value)=>{const el=document.createElement(tag);el.textContent=value;return el}
+const button=(label,click)=>{const b=text('button',label);b.type='button';b.onclick=click;return b}
+const field=k=>form.elements.namedItem(k)
+const notify=(msg,error=false)=>{$('feedback').textContent=msg;$('feedback').className=error?'warn':''}
+const discard=()=>!dirty||confirm('放弃当前未保存的修改？')
+async function api(path,body){
+ const r=await fetch(path,body?{method:'POST',headers:{'X-Session':'SESSION_TOKEN','Content-Type':'application/json'},body:JSON.stringify(body)}:{})
+ if(!r.ok)throw Error(r.status===409?'档案已更新，请先重新载入。':(await r.json().catch(()=>({}))).error||'请求失败，请检查程序和配置文件')
+ return r.json()
 }
-function discard(){return !dirty||confirm('放弃当前未保存的修改？')}
+function list(){
+ $('list').replaceChildren()
+ for(const d of data.devices){
+  const scope=$('scope').value
+  if(scope&&![d.lifecycle,d.mapping_issue].includes(scope))continue
+  if(![d.name,d.sn,d.asset_id,d.position,d.model,d.project,d.customer,d.version,d.contact,d.purpose,d.host,...d.former_customers].join(' ').toLowerCase().includes($('search').value.trim().toLowerCase()))continue
+  const b=button(d.name,()=>{if(!saving&&discard())select(d)})
+  b.append(text('small',[d.mapping_issue||d.lifecycle,d.customer||'未分配',d.sn||'SN 待核对'].join(' · ')))
+  if(d.id===record?.id)b.className='current'
+  $('list').append(b)
+ }
+ if(!$('list').childElementCount)$('list').textContent='暂无匹配设备'
+}
+const options={'在架':['切换客户','更新固件','重新绑定','更换设备','下架','送修','报废'],'已下架':['重新绑定','送修','报废'],'维修中':['维修完成','报废'],'已报废':[]}
 function select(d){
-  record=d
-  history.replaceState(null,'','#'+encodeURIComponent(d.id))
-  form.hidden=false
-  $('title').textContent=d.name
-  $('state').textContent='已登记使用人　'+(d.owner||'无')
-  const lines=d.channels.map(p=>{
-    const c=channels.find(row=>row.id===d.host+':'+p.port)
-    return [p.source,d.host+':'+p.port,c?.state,c?.live_sn&&'实测 SN '+c.live_sn,c?.live_version||d.version].filter(Boolean).join('　')
-  })
-  $('details').textContent=lines.join('\n')
-  for(const el of form.elements)if(el.name)el.value=d[el.name]||''
-  dirty=false
-  notify('档案修改会同步到实时看板。')
-  list()
+ record=d;dirty=false;form.hidden=!d
+ if(!d){list();return}
+ selectedId=d.id
+ history.replaceState(null,'','/profiles#'+encodeURIComponent(d.id))
+ $('title').textContent=d.name
+ $('state').textContent=[d.lifecycle,d.since,d.owner?'使用人 '+d.owner:'未登记使用人'].filter(Boolean).join(' · ')
+ $('asset').textContent=d.asset_id+'　固件变更 '+d.firmware_changes+' 次　历史客户 '+(d.former_customers.join('、')||'无')
+ $('actions').replaceChildren(...[...options[d.lifecycle],'履历'].map(a=>{const b=button(a,()=>run(a));if(['报废','下架'].includes(a))b.className='hazard';return b}))
+ const warning=[d.mapping_issue&&d.mapping_issue+'，请重新绑定或下架',d.detected_sn&&'实测 SN 为 '+d.detected_sn+'，请核对是否更换了设备',d.review&&'固件已变更，请确认客户及项目',d.reason].filter(Boolean).join('　')
+ $('strip').hidden=!warning;$('strip').textContent=warning
+ $('details').textContent=d.channels.map(p=>{
+  const c=data.channels.find(x=>x.id===d.host+':'+p.port)
+  return [p.source,d.host+':'+p.port,d.lifecycle==='在架'?c?.state:'原通道',d.lifecycle==='在架'?c?.live_version:''].filter(Boolean).join('　')
+ }).join('\n')
+ for(const el of form.elements)if(el.name)el.value=d[el.name]||''
+ field('sn').readOnly=!!d.sn
+ for(const key of ['customer','project','position'])field(key).readOnly=d.lifecycle!=='在架'
+ $('confirmed').checked=false
+ $('customers').replaceChildren(...[...new Set(data.devices.flatMap(x=>[x.customer,...x.former_customers]).filter(Boolean))].map(x=>new Option(x,x)))
+ notify('保存后同步到实时看板');list()
 }
 async function load(){
-  const res=await fetch('/status')
-  if(!res.ok)throw Error()
-  const data=await res.json()
-  records=data.devices
-  channels=data.channels
-  const id=decodeURIComponent(location.hash.slice(1))
-  select(records.find(d=>d.id===id)||records[0])
+ data=await api('/status')
+ select(data.devices.find(d=>d.id===selectedId)||data.devices[0])
+ $('lan').textContent=data.lan_url?'局域网只读看板　'+data.lan_url+'　访问码保存在平台目录 lan-access.key':''
 }
+function run(a){
+ if(a==='履历')return timeline(record.id)
+ if(a==='切换客户'||a==='更新固件'){
+  const k=a==='切换客户'?'customer':'version'
+  field(k).focus();field(k).select()
+  notify(k==='customer'?'请同步更新测试项目、用途与设备名称，清空客户和项目可结束分配。':'填入实际固件版本，并核对对应客户与项目。')
+  return
+ }
+ if(!discard())return
+ action=a
+ const add=a==='新增设备',bind=add||a==='重新绑定'
+ $('change').reset()
+ $('binding').hidden=!bind
+ $('newHardware').hidden=!(add||a==='更换设备')
+ $('newSN').required=a==='更换设备';$('newName').required=!$('newHardware').hidden
+ $('newSN').value=add?'':record.detected_sn||''
+ $('place').required=bind
+ $('place').value=add||record.lifecycle!=='在架'?'':record.position
+ $('reason').required=['报废','送修'].includes(a)
+ $('reason').parentNode.hidden=add
+ $('problem').textContent=''
+ $('heading').textContent=a
+ $('info').textContent=add?'先选择采集电脑，再点扫描结果添加通道。同一台接收机的多个串口可放在一份档案中。':record.name+' · '+record.asset_id+'　'+(a==='报废'?'报废后不可恢复，履历保留。':bind?'确认后用以下通道替换原绑定。':'原档案与变更记录会保留。')
+ $('go').textContent='确认'+a
+ $('rows').replaceChildren()
+ if(bind){
+  refreshHosts(add?localStorage.getItem('lastHost'):record.host)
+  if(!add)record.channels.forEach(row)
+  scan()
+ }
+ $('life').showModal()
+}
+function row(c={}){
+ const div=text('div','');div.className='channel'
+ for(const [key,label,value] of [['source','来源 COM / IP:端口',c.source],['port','TCP 监听端口',c.port],['baud','波特率（网口填 0）',c.baud??0]]){
+  const wrap=text('label',label),input=text('input','')
+  input.dataset.key=key;input.required=true;input.value=value??''
+  if(key!=='source'){input.type='number';input.min=key==='port'?1:0;input.max=key==='port'?65535:20000000}
+  wrap.append(input);div.append(wrap)
+ }
+ div.append(button('移除',()=>div.remove()));$('rows').append(div)
+}
+function refreshHosts(host){
+ $('machine').replaceChildren(...Object.keys(data.stations).map(h=>new Option(h==='127.0.0.1'?'本机 · '+h:h,h)))
+ if(data.stations[host])$('machine').value=host
+}
+function scan(){
+ const host=$('machine').value,station=data.stations[host]
+ if(!station)return
+ $('pair').hidden=host==='127.0.0.1'
+ $('suggestions').textContent=station.status+' · '+station.channels.length+' 个映射'+(!station.channels.length?'。远端首次接入请先生成配对包，在对应电脑解压并运行新版 RackAgent.exe。':'')
+ $('found').replaceChildren(...station.channels.map(c=>{
+  const b=button([c.source,'TCP '+c.port,c.assigned||(!c.listening?'未监听':'＋ 添加')].join(' · '),()=>{
+   if(!Array.from($('rows').querySelectorAll('[data-key=port]')).some(el=>+el.value===c.port))row(c)
+  });b.disabled=!!c.assigned;return b
+ }))
+}
+$('addPort').onclick=()=>row()
+$('machine').onchange=()=>{$('rows').replaceChildren();localStorage.setItem('lastHost',$('machine').value);scan()}
+$('station').onclick=async()=>{
+ try{
+ const host=$('newHost').value.trim()
+ await api('/station',{host})
+ data=await api('/status');refreshHosts(host);$('machine').onchange();$('problem').textContent=''
+ }catch(e){$('problem').textContent=e.message}
+}
+$('pair').onclick=async()=>{
+ try{
+ const host=$('machine').value
+ await api('/pair',{host})
+ $('problem').textContent='已生成平台目录下 private-agents/RackAgent-'+host+'.zip，含配对密钥。仅复制到该采集电脑，解压运行 RackAgent.exe。'
+ }catch(e){$('problem').textContent=e.message}
+}
+let scanning=false
+async function poll(){
+ if(scanning||!$('life').open||$('binding').hidden||document.hidden)return
+ scanning=true
+ try{data=await api('/status');scan()}catch{$('suggestions').textContent='刷新失败，等待重试'}finally{scanning=false}
+}
+setInterval(poll,3000)
+$('rescan').onclick=poll
+$('cancelAction').onclick=()=>$('life').close()
+$('change').onsubmit=async e=>{
+ e.preventDefault()
+ const add=action==='新增设备',host=$('machine').value
+ const body={id:record?.id,revision:record?.revision,action,host,position:$('place').value,name:$('newName').value,sn:$('newSN').value,reason:$('reason').value,operator:$('actor').value,
+ channels:Array.from($('rows').children,el=>Object.fromEntries(Array.from(el.querySelectorAll('input'),i=>[i.dataset.key,i.type==='number'?+i.value:i.value])))}
+ if(!$('binding').hidden&&!body.channels.length){$('problem').textContent='请选择一个扫描结果或手动添加通道';return}
+ $('go').disabled=true
+ try{
+  await api(add?'/add':'/life',body)
+  $('life').close();$('scope').value='';$('search').value=''
+  await load()
+  if(add||action==='更换设备')select(data.devices.find(d=>d.lifecycle==='在架'&&(add?d.host===host&&d.channels.some(c=>c.port===body.channels[0].port):d.sn===body.sn.trim()))||record)
+  notify(action+'成功')
+ }catch(e){$('problem').textContent=e.message}finally{$('go').disabled=false}
+}
+
+const labels={name:'名称',customer:'客户',version:'固件',sn:'SN',project:'项目',position:'位置',owner:'使用人',lifecycle:'状态',reason:'原因',host:'主机',channels:'通道',purpose:'用途',note:'备注',contact:'负责人',wiring:'接线',limits:'限制',model:'型号',active:'监测',review:'待确认',mapping_issue:'映射'}
+function fmt(v){return Array.isArray(v)?v.map(x=>x.source+' / '+x.port+' / '+x.baud).join('，'):(v===true?'是':v===false?'否':v||'—')}
+function draw(){
+ const box=$('timeline');box.replaceChildren()
+ for(const e of entries){
+  if(!JSON.stringify(e).toLowerCase().includes($('keyword').value.toLowerCase())||e.time.slice(0,10)<$('from').value||($('to').value&&e.time.slice(0,10)>$('to').value))continue
+  const div=text('div','');div.className='entry'
+  div.append(text('b',e.time+'　'+e.after.name+' · '+e.action),text('small',e.asset+'　'+(e.after.sn||'')+'　操作人 '+e.operator))
+  for(const k of Object.keys(labels)){
+   const a=fmt(e.before[k]),b=fmt(e.after[k]);if(a!==b)div.append(text('p',labels[k]+'　'+a+' → '+b))
+  }
+  box.append(div)
+ }
+ if(!box.childElementCount)box.textContent='暂无符合条件的记录'
+}
+async function timeline(id){
+ $('historyTitle').textContent=id?record.name+' · 变更履历':'全部变更履历'
+ for(const k of ['keyword','from','to']){$(k).value='';$(k).oninput=draw}
+ $('history').showModal()
+ try{
+  const logs=await api('/history')
+  entries=data.devices.filter(d=>!id||d.id===id).flatMap(d=>(logs[d.id]||[]).slice().reverse().map(e=>({...e,asset:d.asset_id}))).sort((a,b)=>b.time.localeCompare(a.time))
+  draw()
+ }catch(e){$('timeline').textContent=e.message}
+}
+$('allHistory').onclick=()=>timeline()
+$('add').onclick=()=>run('新增设备')
+$('search').oninput=list;$('scope').onchange=list
+$('reload').onclick=()=>{if(!saving&&discard())load().catch(e=>notify(e.message,true))}
 form.oninput=()=>{dirty=true;notify('有未保存的修改')}
-$('search').oninput=list
-$('reload').onclick=()=>{if(!saving&&discard())load().catch(()=>notify('重新载入失败',true))}
-form.onsubmit=async event=>{
-  event.preventDefault()
-  if(saving)return
-  const body={...record,...Object.fromEntries(new FormData(form))}
-  saving=true
-  for(const el of form.elements)el.disabled=true
-  try{
-    const res=await fetch('/save',{method:'POST',headers:{'X-Session':'SESSION_TOKEN','Content-Type':'application/json'},body:JSON.stringify(body)})
-    if(res.status===409)return notify('档案已被其他页面更新，请复制当前修改后重新载入。',true)
-    if(!res.ok)throw Error()
-    body.revision++
-    records[records.indexOf(record)]=body
-    select(body)
-    notify('已保存　'+new Date().toLocaleTimeString())
-  }catch{notify('保存未确认，请检查连接和输入内容。',true)}
-  finally{saving=false;for(const el of form.elements)el.disabled=false}
+form.onsubmit=async e=>{
+ e.preventDefault()
+ if(saving)return
+ saving=true;$('commit').disabled=true
+ const body={...Object.fromEntries(new FormData(form)),id:record.id,revision:record.revision,active:record.active,confirmed_project:$('confirmed').checked,operator:$('operator').value}
+ try{await api('/save',body);await load();notify('已保存　'+new Date().toLocaleTimeString())}
+ catch(e){notify(e.message,true)}finally{saving=false;$('commit').disabled=false}
 }
 window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=''}}
-load().catch(()=>{$('list').textContent='无法加载档案，请检查 ReceiverHub 服务。'})
+load().then(()=>{
+ if(params.get('view')==='history')timeline()
+ const a=params.get('action')
+ if(a==='新增设备'||(record&&[...options[record.lifecycle],'履历'].includes(a)))run(a)
+}).catch(e=>{$('list').textContent=e.message})
 </script></html>

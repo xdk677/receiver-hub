@@ -8,7 +8,7 @@ import socket
 import struct
 import time
 
-from deployment import REMOTE, REMOTE_PORTS
+from deployment import REMOTE, REMOTE_PORTS, SITE
 
 
 def tcp_rows():
@@ -63,10 +63,36 @@ def local_clients(rows, ports):
 
 
 def report(rows):
-    ports = {p: [] for state, _, p, _, _, _ in rows if state == 2 and p in REMOTE_PORTS}
+    monitored = set(REMOTE_PORTS)
+    from serial_lan_bridge.config import default_config_path
+
+    try:
+        entries = json.loads(default_config_path().read_text(encoding="utf-8-sig"))["devices"]
+        if SITE.get("discover_bridge"):
+            monitored = {int(d["tcp_port"]) for d in entries}
+    except (ValueError, OSError, KeyError, TypeError):
+        entries = None
+    ports = {p: [] for state, _, p, _, _, _ in rows if state == 2 and p in monitored}
     for state, _, port, addr, peer, _ in rows:
         if state == 5 and port in ports:
             ports[port].append((addr, peer))
+    try:
+        ports["_bauds"] = {
+            str(d["tcp_port"]): d.get("baudrate", 0) if d.get("kind") != "tcp" else 0
+            for d in entries
+            if d["tcp_port"] in monitored
+        }
+        ports["_sources"] = {
+            str(d["tcp_port"]): (
+                d["remote_host"] + ":" + str(d["remote_port"])
+                if d.get("kind") == "tcp"
+                else d["serial_port"]
+            )
+            for d in entries
+            if d["tcp_port"] in monitored
+        }
+    except (ValueError, OSError, KeyError, TypeError, AttributeError):
+        pass
     return ports
 
 

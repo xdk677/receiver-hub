@@ -1,6 +1,14 @@
 """ReceiverHub. Local central console for SerialLanBridge, Python 3.12."""
 
 import collections
+from ipaddress import IPv4Address, IPv4Network
+import zipfile
+import shutil
+import logging
+from logging.handlers import RotatingFileHandler
+import getpass
+import uuid
+from deployment import REMOTE_PORTS
 import hmac
 import json
 import secrets
@@ -14,7 +22,6 @@ from http.server import ThreadingHTTPServer as BaseServer
 
 from deployment import CENTRAL, KEY_FILE, REMOTE, ROOT, SITE, ensure_key, inventory, inventory_path
 from occupancy import (
-    POLL_ADDRESS,
     decode,
     excluding_monitor,
     local_clients,
@@ -34,56 +41,336 @@ LOCK = threading.RLock()
 EVENTS = collections.deque(maxlen=100)
 STOP = threading.Event()
 LOCAL = "127.0.0.1"
+lan_url = ""
 DEVICES = inventory(inventory_path(), REMOTE)
 PROFILE_FIELDS = dict(purpose=4000, project=160, contact=100, wiring=1500, limits=1500, model=100)
-FIELDS = dict(name=40, position=40, note=120, owner=40, sn=48, **PROFILE_FIELDS)
-saved = json.loads(SETTINGS.read_text(encoding="utf-8")) if SETTINGS.exists() else {}
-for device in DEVICES:
-    device.update(
-        position="工作电脑" if device["host"] == LOCAL else "远端电脑",
-        note="",
-        owner="",
-        active=True,
-        revision=0,
+FIELDS = dict(
+    name=40, position=40, note=120, owner=40, sn=48, customer=100, version=100, **PROFILE_FIELDS
+)
+STATES = {"在架", "已下架", "维修中", "已报废"}
+TRACKED = (
+    "name",
+    "sn",
+    "version",
+    "customer",
+    "project",
+    "position",
+    "owner",
+    "lifecycle",
+    "host",
+    "channels",
+    "reason",
+    "purpose",
+    "active",
+    "mapping_issue",
+    "review",
+    "model",
+    "note",
+    "contact",
+    "limits",
+    "wiring",
+)
+
+
+def prepare(base, previous):
+    d = dict.fromkeys(FIELDS, "")
+    d.update(
+        dict(
+            position="工作电脑" if base["host"] == LOCAL else "远端电脑",
+            active=True,
+            revision=0,
+            lifecycle="在架",
+            history=[],
+            reason="",
+            review=False,
+            detected_sn="",
+            since="",
+            mapping_issue="",
+            asset_id="RX-"
+            + uuid.uuid5(uuid.NAMESPACE_URL, "receiver-hub/" + base["id"]).hex[:12].upper(),
+        )
     )
-    device.update(dict.fromkeys(PROFILE_FIELDS, ""))
-    device.update(saved.get(device["id"], {}))
+    d.update(base)
+    d.update(previous)
+    return d
+
+
+def restore(inventory_rows, saved):
+    records = []
+    for row in inventory_rows:
+        prefs = saved.get(row["id"], {})
+        if not prefs.get("binding_override"):
+            prefs = {k: v for k, v in prefs.items() if k not in ("host", "channels")}
+        records.append(prepare(row, prefs))
+    existing = {d["id"] for d in records}
+    for key, archived in saved.items():
+        if key not in existing and archived.get("asset_id"):
+            recovered = prepare(archived, {})
+            if recovered["lifecycle"] == "在架" and not recovered.get("created"):
+                recovered = record(
+                    recovered,
+                    dict(
+                        lifecycle="已下架",
+                        active=False,
+                        owner="",
+                        customer="",
+                        project="",
+                        position="未部署",
+                    ),
+                    "台账移除",
+                    "系统",
+                )
+            records.append(recovered)
+    return records
 
 
 def event(message):
     EVENTS.appendleft([time.strftime("%H:%M:%S"), message])
 
 
+def record(d, changes, action, operator=""):
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    updated = {**d, **changes, "revision": d["revision"] + 1}
+    if updated["lifecycle"] != d["lifecycle"] or action == "重新绑定":
+        updated["since"] = stamp
+    entry = dict(
+        time=stamp,
+        action=action,
+        operator=str(operator or getpass.getuser())[:60],
+        before={k: d[k] for k in TRACKED},
+        after={k: updated[k] for k in TRACKED},
+    )
+    updated["history"] = [*d["history"], entry]
+    return updated
+
+
+saved = json.loads(SETTINGS.read_text(encoding="utf-8-sig")) if SETTINGS.exists() else {}
+DEVICES = restore(DEVICES, saved)
+
+
+def commit(*updates):
+    # One replacement publishes both sides of a swap and their histories.
+    by_id = {d["id"]: d for d in DEVICES}
+    proposed = {**saved, **by_id, **{d["id"]: d for d in updates}}
+    temp = SETTINGS.with_suffix(".tmp")
+    temp.write_text(json.dumps(proposed, ensure_ascii=False, indent=2), encoding="utf-8")
+    if SETTINGS.exists():
+        backup = SETTINGS.with_suffix(".bak.tmp")
+        shutil.copyfile(SETTINGS, backup)
+        backup.replace(SETTINGS.with_suffix(".bak"))
+    temp.replace(SETTINGS)
+    for updated in updates:
+        current = by_id.get(updated["id"])
+        if current is None:
+            DEVICES.append(updated)
+        else:
+            if current["active"] != updated["active"]:
+                for ch in CHANNELS:
+                    if ch.device is current:
+                        ch.generation += 1
+            current.update(updated)
+        if updated["history"]:
+            event(updated["name"] + " · " + updated["history"][-1]["action"])
+
+
 def save(data):
     with LOCK:
-        device = next(d for d in DEVICES if d["id"] == data["id"])
-        if data["revision"] != device["revision"]:
+        d = next(d for d in DEVICES if d["id"] == data["id"])
+        if data["revision"] != d["revision"]:
             return False
-        changes = {key: str(data.get(key, device[key])).strip() for key in FIELDS}
-        if any(len(changes[key]) > limit for key, limit in FIELDS.items()):
-            raise ValueError
-        if not changes["name"] or not changes["position"] or not isinstance(data["active"], bool):
-            raise ValueError
-        changes.update(active=data["active"], revision=device["revision"] + 1)
-        prefs = {**saved, **{d["id"]: {key: d[key] for key in changes} for d in DEVICES}}
-        prefs[device["id"]] = changes
-        tmp = SETTINGS.with_suffix(".tmp")
-        tmp.write_text(json.dumps(prefs, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(SETTINGS)
-        if device["active"] != changes["active"]:
-            for ch in CHANNELS:
-                if ch.device is device:
-                    ch.generation += 1
-        old = device["owner"]
-        device.update(changes)
-        if old != device["owner"]:
-            event(
-                device["name"]
-                + " · "
-                + ("登记使用人 " + device["owner"] if device["owner"] else "已释放登记 · " + old)
+        changes = {k: str(data.get(k, d[k])).strip() for k in FIELDS}
+        if (
+            any(len(changes[k]) > n for k, n in FIELDS.items())
+            or not changes["name"]
+            or not changes["position"]
+            or not isinstance(data["active"], bool)
+        ):
+            raise ValueError("请核对名称、位置和字段长度")
+        if changes["sn"] != d["sn"]:
+            if d["sn"]:
+                raise ValueError("请通过更换设备处理 SN 变化")
+            if changes["sn"] and any(other["sn"] == changes["sn"] for other in DEVICES):
+                raise ValueError("SN 已存在")
+        if d["lifecycle"] != "在架" and (
+            changes["owner"] or changes["customer"] or changes["project"] or data["active"]
+        ):
+            raise ValueError("请先重新绑定设备")
+        actions = []
+        if changes["customer"] != d["customer"] or changes["project"] != d["project"]:
+            actions.append("客户 / 项目切换")
+            changes["review"] = False
+        if changes["version"] != d["version"]:
+            actions.append("固件变更")
+            changes["review"] = not data.get("confirmed_project", False)
+        if data.get("confirmed_project"):
+            changes["review"] = False
+            actions.append("项目已确认")
+        if changes["owner"] != d["owner"]:
+            if changes["owner"] and (d["owner"] or d["detected_sn"] or d["mapping_issue"]):
+                raise ValueError("请先释放登记并核对设备绑定")
+            actions.append("使用登记" if changes["owner"] else "释放登记")
+        if changes["position"] != d["position"]:
+            actions.append("位置变更")
+        changes["active"] = data["active"]
+        commit(record(d, changes, "、".join(actions) or "档案修改", data.get("operator")))
+        return True
+
+
+def identify(ch, sn, version):
+    d = ch.device
+    if not sn or d["lifecycle"] != "在架" or ch.retired:
+        return
+    if sn != d["sn"] and (d["sn"] or any(other["sn"] == sn for other in DEVICES if other is not d)):
+        if d["detected_sn"] != sn:
+            commit(record(d, dict(detected_sn=sn), "发现不同 SN · " + sn, "自动识别"))
+        return
+    changes = {}
+    if not d["sn"]:
+        changes["sn"] = sn
+    if version and version != d["version"]:
+        changes.update(version=version, review=bool(d["version"]))
+    if d["detected_sn"] and not any(
+        c.device is d and c.live_sn and c.live_sn != sn for c in CHANNELS
+    ):
+        changes["detected_sn"] = ""
+    if changes:
+        commit(
+            record(
+                d,
+                changes,
+                "自动识别固件变更" if "version" in changes and d["version"] else "核对设备信息",
+                "自动识别",
             )
-        else:
-            event(device["name"] + " · 已更新设备信息")
+        )
+
+
+def binding(data, old):
+    host = data["host"]
+    channels = data["channels"]
+    position = data["position"].strip()
+    if (
+        not position
+        or len(position) > 40
+        or (host != LOCAL and host not in stations)
+        or not host
+        or not isinstance(channels, list)
+        or not 1 <= len(channels) <= 32
+    ):
+        raise ValueError("请检查主机、位置和通道")
+    occupied = {(ch.host, ch.port) for ch in CHANNELS if ch.device is not old}
+    clean = []
+    for c in channels:
+        port, source, baud = c["port"], c["source"].strip(), c["baud"]
+        if (
+            not source
+            or len(source) > 128
+            or type(port) is not int
+            or not 1 <= port <= 65535
+            or type(baud) is not int
+            or not 0 <= baud <= 20000000
+        ):
+            raise ValueError("请检查通道来源、波特率和端口")
+        if (host, port) in occupied:
+            raise ValueError("该通道已分配")
+        if host != LOCAL and fresh(host, time.monotonic()):
+            sources = reports[host][1].get("_sources")
+            if sources is not None and sources.get(str(port)) != source:
+                raise ValueError("与采集端最新映射不符，请重新扫描")
+        if host == LOCAL and LOCAL_MAPPING.get(port) != source:
+            raise ValueError("请先在本机网桥中创建对应映射")
+        occupied.add((host, port))
+        clean.append(dict(port=port, source=source, baud=baud))
+    return dict(
+        host=host,
+        channels=clean,
+        position=position,
+        lifecycle="在架",
+        active=True,
+        reason="",
+        mapping_issue="",
+        binding_override=True,
+        detected_sn="",
+    )
+
+
+def transition(data):
+    with LOCK:
+        d = next(item for item in DEVICES if item["id"] == data["id"])
+        if d["revision"] != data["revision"]:
+            return False
+        action = data["action"]
+        state = d["lifecycle"]
+        valid = {
+            "在架": {"下架", "送修", "报废", "重新绑定", "更换设备"},
+            "已下架": {"重新绑定", "送修", "报废"},
+            "维修中": {"维修完成", "报废"},
+            "已报废": set(),
+        }
+        if action not in valid[state]:
+            raise ValueError("当前状态无法执行该操作")
+        if d["owner"] or any(c.pending or c.clients for c in CHANNELS if c.device is d):
+            raise ValueError("请先释放登记并断开使用中的客户端")
+        operator = data.get("operator")
+        reason = str(data.get("reason", "")).strip()[:400]
+        if action in ("送修", "报废") and not reason:
+            raise ValueError("请填写原因")
+        next_state = {"送修": "维修中", "报废": "已报废"}.get(action, "已下架")
+        changes = dict(
+            active=False,
+            lifecycle=next_state,
+            position="未部署",
+            owner="",
+            customer="",
+            project="",
+            reason=reason,
+            review=False,
+            mapping_issue="",
+            detected_sn="",
+            binding_override=True,
+        )
+        updates = []
+        if action == "重新绑定":
+            changes = binding(data, d)
+        if action == "更换设备":
+            sn = data["sn"].strip()
+            name = data["name"].strip()
+            if not sn or sn == d["sn"] or len(sn) > 48 or not name or len(name) > 40:
+                raise ValueError("请填写新设备名称和不同的 SN")
+            if d["detected_sn"] and sn != d["detected_sn"]:
+                raise ValueError("请核对实测 SN")
+            previous = next((other for other in DEVICES if other["sn"] == sn), None)
+            if previous and previous["lifecycle"] != "已下架":
+                raise ValueError("该 SN 已存在，请从资产库核对状态")
+            link = dict(
+                host=d["host"],
+                channels=d["channels"],
+                position=d["position"],
+                active=True,
+                binding_override=True,
+                lifecycle="在架",
+                reason="",
+                detected_sn="",
+                mapping_issue="",
+            )
+            if not previous:
+                previous = prepare(
+                    dict(
+                        id=uuid.uuid4().hex,
+                        name=name,
+                        sn=sn,
+                        created=True,
+                        board="",
+                        version="",
+                        host=d["host"],
+                        channels=[],
+                        lifecycle="已下架",
+                        position="未部署",
+                    ),
+                    {},
+                )
+            updates.append(record(previous, link, "换机上架", operator))
+        commit(record(d, changes, action, operator), *updates)
+        rebuild_channels(d)
         return True
 
 
@@ -93,6 +380,8 @@ class Channel:
         self.host = device["host"]
         self.id = f"{self.host}:{port}"
         self.monitor = None
+        self.mapping = ""
+        self.retired = False
         self.clients = None
         self.allowed = self.host != LOCAL
         self.native_total = 0
@@ -112,11 +401,11 @@ class Channel:
         if not self.device["active"]:
             return "已暂停"
         if not self.allowed:
-            return "待核对映射"
+            return self.mapping or "待核对映射"
         if (
-            self.host == REMOTE
-            and now - remote_seen < 7
-            and str(self.port) not in remote_clients
+            self.host != LOCAL
+            and fresh(self.host, now)
+            and str(self.port) not in reports[self.host][1]
             and not self.connected
         ):
             return "远端未监听"
@@ -129,8 +418,8 @@ class Channel:
     def sample(self, now, interval, local):
         if self.host == LOCAL:
             peers = local.get(self.port)
-        elif now - remote_seen < 7:
-            peers = excluding_monitor(remote_clients.get(str(self.port)), self.monitor)
+        elif fresh(self.host, now):
+            peers = excluding_monitor(reports[self.host][1].get(str(self.port)), self.monitor)
         else:
             peers = None
         if peers != self.clients:
@@ -152,9 +441,14 @@ class Channel:
             self.state = state
 
     def info(self, now):
+        clients = (
+            self.clients
+            if now - heartbeat < 6 and (self.host == LOCAL or fresh(self.host, now))
+            else None
+        )
         return dict(
             id=self.id,
-            clients=self.clients,
+            clients=clients,
             live_sn=self.live_sn,
             live_version=self.live_version,
             port=self.port,
@@ -170,14 +464,22 @@ class Channel:
 
     def perform_query(self, stream):
         with LOCK:
-            if self.clients or self.device["owner"]:
+            if (
+                self.clients != []
+                or self.device["owner"]
+                or self.retired
+                or (self.host != LOCAL and not fresh(self.host, time.monotonic()))
+            ):
                 self.pending = False
                 self.query_note = "设备使用中，查询已取消"
                 return
         result = read_identity(stream)
         with LOCK:
+            if self.retired:
+                return
             self.live_sn = result.get("batch_num")
             self.live_version = result.get("version")
+            identify(self, self.live_sn, self.live_version)
             missing = []
             if not self.live_sn:
                 missing.append("SN")
@@ -188,12 +490,13 @@ class Channel:
             event(self.device["name"] + " · " + self.query_note)
 
     def run(self):
-        while not STOP.is_set():
+        delay = 2
+        while not STOP.is_set() and not self.retired:
             with LOCK:
                 enabled = self.allowed and self.device["active"]
                 generation = self.generation
             if not enabled:
-                STOP.wait(0.5)
+                STOP.wait(2)
                 continue
             try:
                 with socket.create_connection((self.host, self.port), 2) as stream:
@@ -219,6 +522,7 @@ class Channel:
                         with LOCK:
                             if generation != self.generation:
                                 break
+                            delay = 2
                             self.last = time.monotonic()
                             self.total += len(data)
                             self.traffic.feed(data)
@@ -230,31 +534,148 @@ class Channel:
                     self.live_version = self.live_sn = None
                     self.query_note = "连接中断" if self.pending else ""
                     self.pending = False
-            STOP.wait(3)
+            STOP.wait(delay)
+            delay = min(20, delay * 2)
 
 
-CHANNELS = [Channel(c["port"], c["source"], c["baud"], d) for d in DEVICES for c in d["channels"]]
+CHANNELS = [
+    Channel(c["port"], c["source"], c["baud"], d)
+    for d in DEVICES
+    if d["lifecycle"] == "在架"
+    for c in d["channels"]
+]
 LOCAL_PORTS = {ch.port for ch in CHANNELS if ch.host == LOCAL}
-remote_seen = -100
-remote_clients = {}
-transport_name = ""
-agent_message = "未收到上报"
+
+STATIONS = ROOT / "stations.json"
+stations = set(json.loads(STATIONS.read_text("utf8")) if STATIONS.exists() else [])
+if REMOTE:
+    stations.add(REMOTE)
+reports = {}
+local_bauds = {}
 native = False
+agent_message = "未收到上报"
 
 
-def publish(ports, transport):
-    global remote_clients, remote_seen, agent_message, transport_name
+def register_station(data):
+    host = str(IPv4Address(data["host"].strip()))
+    if (
+        not any(
+            IPv4Address(host) in IPv4Network(n)
+            for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+        )
+        or host == CENTRAL[0]
+    ):
+        raise ValueError("请填写另一台采集电脑的局域网 IPv4 地址")
+    if not CENTRAL[0]:
+        raise ValueError("请先在 site.json 填写 central_ip 并重启平台")
     with LOCK:
-        remote_clients = ports
-        remote_seen = time.monotonic()
-        agent_message = "远端上报超时"
-        transport_name = transport
+        if host not in stations:
+            temp = STATIONS.with_suffix(".tmp")
+            temp.write_text(json.dumps(sorted(stations | {host})), "utf8")
+            temp.replace(STATIONS)
+            stations.add(host)
+            event("已登记采集电脑 " + host)
+    return True
+
+
+def pair(data):
+    host = data["host"]
+    if host not in stations:
+        raise ValueError("请先登记采集电脑")
+    folder = ROOT / "private-agents"
+    folder.mkdir(exist_ok=True)
+    target = folder / f"RackAgent-{host}.zip"
+    cfg = dict(
+        central_ip=CENTRAL[0],
+        remote_ip=host,
+        remote_ports=sorted(REMOTE_PORTS or {4200}),
+        web_port=ADDRESS[1],
+        integrated_bridge=False,
+        analysis_dir="",
+        discover_bridge=True,
+    )
+    if not (ROOT / "RackAgent.exe").is_file():
+        raise ValueError("请将新版 RackAgent.exe 放在平台目录")
+    with LOCK:
+        with zipfile.ZipFile(target.with_suffix(".tmp"), "w") as z:
+            z.write(ROOT / "RackAgent.exe", "RackAgent.exe")
+            z.write(KEY_FILE, "pairing.key")
+            z.writestr("site.json", json.dumps(cfg, indent=2))
+        target.with_suffix(".tmp").replace(target)
+    return True
+
+
+def add_device(data):
+    with LOCK:
+        link = binding(data, None)
+        name = data["name"].strip()
+        sn = data.get("sn", "").strip()
+        if not name or len(name) > 40 or len(sn) > 48:
+            raise ValueError("请核对设备名称与 SN")
+        if sn and any(d["sn"] == sn for d in DEVICES):
+            raise ValueError("该 SN 已登记，请从原档案重新绑定或添加通道")
+        d = prepare(
+            dict(
+                id=uuid.uuid4().hex,
+                name=name,
+                sn=sn,
+                created=True,
+                board="",
+                host=link["host"],
+                channels=[],
+                lifecycle="已下架",
+                position="未部署",
+            ),
+            {},
+        )
+        commit(record(d, link, "新增设备", data.get("operator")))
+        rebuild_channels(None)
+        return True
+
+
+def fresh(host, now, ttl=7):
+    return host in reports and now - reports[host][0] < ttl
+
+
+def publish(ports, transport, host):
+    with LOCK:
+        reports[host] = (time.monotonic(), ports, transport)
+
+
+def discovery(now):
+    result = {}
+    for host in [LOCAL, *sorted(stations)]:
+        local = host == LOCAL
+        report = reports[host][1] if fresh(host, now) else {}
+        sources = LOCAL_MAPPING if local else report.get("_sources", {})
+        bauds = local_bauds if local else report.get("_bauds", {})
+        result[host] = dict(
+            status="本机" if local else agent_status(now, host),
+            channels=[
+                dict(
+                    source=source,
+                    port=int(port),
+                    baud=bauds.get(port, 0),
+                    assigned=next(
+                        (
+                            c.device["name"]
+                            for c in CHANNELS
+                            if c.port == int(port) and c.host == host
+                        ),
+                        "",
+                    ),
+                    listening=local or str(port) in report,
+                )
+                for port, source in sources.items()
+            ],
+        )
+    return result
 
 
 def read_agent():
     global agent_message
     key = KEY_FILE.read_bytes()
-    previous = 0
+    previous = {}
     while not STOP.is_set():
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
             udp.settimeout(1)
@@ -267,39 +688,50 @@ def read_agent():
             while not STOP.is_set():
                 try:
                     data, source = udp.recvfrom(16384)
-                    if source[0] != REMOTE:
+                    if source[0] not in stations:
                         continue
-                    result = decode(data, key, previous)
+                    result = decode(data, key, previous.get(source[0], 0))
                     if not result:
                         agent_message = "UDP 上报未通过校验，请核对配对程序和两端时间"
                         continue
-                    previous, ports = result
-                    publish(ports, "UDP")
+                    previous[source[0]], ports = result
+                    publish(ports, "UDP", source[0])
                     udp.sendto(hmac.digest(key, b"ack" + data, "sha256"), source)
                 except (OSError, ValueError, TypeError):
                     continue
 
 
-def fallback():
+def fallback(host):
     key = KEY_FILE.read_bytes()
-    while not STOP.wait(2):
-        if transport_name == "UDP" and time.monotonic() - remote_seen < 5:
+    delay = 2
+    while not STOP.wait(delay):
+        if fresh(host, time.monotonic(), 5) and reports[host][2] == "UDP":
             continue
         try:
-            ports = poll_agent(POLL_ADDRESS, key)
-            if transport_name != "UDP" or time.monotonic() - remote_seen >= 5:
-                publish(ports, "TCP")
+            ports = poll_agent((host, 18749), key)
+            delay = 2
+            if not fresh(host, time.monotonic(), 5) or reports[host][2] != "UDP":
+                publish(ports, "TCP", host)
         except (OSError, ValueError):
-            continue
+            delay = min(20, delay * 2)
 
 
-def agent_status(now):
-    if not REMOTE:
-        return "本机模式"
-    age = now - remote_seen
-    if age < 7:
-        return f"远端采集在线 · {transport_name} · {int(age)} 秒前更新"
-    return agent_message + f" · 检查 {REMOTE} 上的 RackAgent 与 TCP 18749"
+def watch_stations():
+    started = set()
+    while not STOP.wait(1):
+        with LOCK:
+            for host in stations - started:
+                threading.Thread(target=guarded, args=(fallback, host), daemon=True).start()
+                started.add(host)
+
+
+def agent_status(now, host=None):
+    if not host:
+        return "　".join(x + " " + agent_status(now, x) for x in sorted(stations)) or "本机模式"
+    if fresh(host, now):
+        stamp, _, transport = reports[host]
+        return f"采集在线 · {transport} · {int(now - stamp)} 秒前"
+    return ("上报超时" if host in reports else agent_message) + " · 检查 RackAgent"
 
 
 def native_update(profiles):
@@ -316,8 +748,13 @@ def native_update(profiles):
                 continue
             snap = item[0]
             ch.actual_baud = snap.baudrate
-            ch.live_sn = snap.batch_num
-            ch.live_version = snap.version
+            if (ch.live_sn, ch.live_version) != (snap.batch_num, snap.version):
+                ch.live_sn = snap.batch_num
+                ch.live_version = snap.version
+                try:
+                    identify(ch, ch.live_sn, ch.live_version)
+                except OSError:
+                    event("自动识别写入失败")
             if not ch.connected:
                 ch.connected = now
             delta = snap.serial_to_tcp_bytes - ch.native_total
@@ -325,6 +762,30 @@ def native_update(profiles):
             if delta > 0:
                 ch.total += delta
                 ch.last = now
+
+
+LOCAL_MAPPING = {}
+
+
+def rebuild_channels(changed):
+    for ch in list(CHANNELS):
+        if ch.device is changed:
+            ch.retired = True
+            ch.generation += 1
+            CHANNELS.remove(ch)
+    new = []
+    for device in DEVICES:
+        if device["lifecycle"] != "在架" or any(c.device is device for c in CHANNELS):
+            continue
+        for c in device["channels"]:
+            new.append(Channel(c["port"], c["source"], c["baud"], device))
+    CHANNELS.extend(new)
+    LOCAL_PORTS.clear()
+    LOCAL_PORTS.update(ch.port for ch in CHANNELS if ch.host == LOCAL)
+    check_mapping()
+    for ch in new:
+        if not native or ch.host != LOCAL:
+            threading.Thread(target=guarded, args=(ch.run,), daemon=True).start()
 
 
 def check_mapping():
@@ -339,18 +800,87 @@ def check_mapping():
             for d in entries
         }
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        mapping = {}
+        mapping = None
     with LOCK:
-        for channel in CHANNELS:
-            if channel.host != LOCAL:
+        LOCAL_MAPPING.clear()
+        LOCAL_MAPPING.update(mapping or {})
+        local_bauds.clear()
+        if mapping:
+            local_bauds.update(
+                {
+                    int(x["tcp_port"]): x.get("baudrate", 0) if x.get("kind") != "tcp" else 0
+                    for x in entries
+                }
+            )
+        for d in DEVICES:
+            if d["lifecycle"] != "在架":
                 continue
-            allowed = mapping.get(channel.port) == channel.com
-            if allowed != channel.allowed:
-                channel.allowed = allowed
-                channel.generation += 1
+            local = d["host"] == LOCAL
+            sources = (
+                mapping
+                if local
+                else reports[d["host"]][1].get("_sources")
+                if fresh(d["host"], time.monotonic())
+                else None
+            )
+            issues = []
+            for ch in CHANNELS:
+                if ch.device is not d:
+                    continue
+                port = ch.port if local else str(ch.port)
+                if sources is None:
+                    issue = "配置不可读" if local else ""
+                elif port not in sources:
+                    issue = "映射已移除"
+                elif sources[port] != ch.com:
+                    issue = "映射已变更"
+                else:
+                    issue = ""
+                ch.mapping = issue
+                if issue:
+                    issues.append(issue)
+                allowed = not issue
+                if ch.allowed != allowed:
+                    ch.allowed = allowed
+                    ch.generation += 1
+            if sources is None:
+                continue
+            status = issues[0] if issues else ""
+            if status != d["mapping_issue"]:
+                try:
+                    commit(record(d, dict(mapping_issue=status), status or "映射恢复", "系统"))
+                except OSError:
+                    event("映射变化写入失败，请检查台账目录权限")
+
+
+BOOT = time.monotonic()
+heartbeat = BOOT
+
+
+def health():
+    now = time.monotonic()
+    return dict(
+        ok=now - heartbeat < 6,
+        uptime=int(now - BOOT),
+        sample_age=round(now - heartbeat, 1),
+        channels=len(CHANNELS),
+        stations={h: fresh(h, now) for h in sorted(stations)},
+    )
+
+
+def guarded(fn, *args):
+    while not STOP.is_set():
+        try:
+            fn(*args)
+            return
+        except Exception:
+            logging.exception("Background task failed: %s", fn.__name__)
+            event("后台任务异常，3 秒后恢复 · " + fn.__name__)
+            STOP.wait(3)
 
 
 def sample():
+    global heartbeat
     previous = time.monotonic()
     while not STOP.wait(1):
         check_mapping()
@@ -362,14 +892,22 @@ def sample():
         with LOCK:
             for channel in CHANNELS:
                 channel.sample(now, now - previous, local)
-        previous = now
+        heartbeat = previous = now
 
 
 def available(d, now):
     channels = [c for c in CHANNELS if c.device is d]
-    if d["owner"] or not d["active"] or not channels:
+    if (
+        now - heartbeat >= 6
+        or d["lifecycle"] != "在架"
+        or d["detected_sn"]
+        or d["mapping_issue"]
+        or d["owner"]
+        or not d["active"]
+        or not channels
+    ):
         return False
-    if d["host"] != LOCAL and now - remote_seen >= 7:
+    if d["host"] != LOCAL and not fresh(d["host"], now):
         return False
     return all(
         c.clients == []
@@ -400,7 +938,7 @@ def change_usage(device_id, action, owner, revision):
         peers = local_clients(list(tcp_rows()), LOCAL_PORTS)
     else:
         try:
-            peers = poll_agent(POLL_ADDRESS, KEY_FILE.read_bytes())
+            peers = poll_agent((device["host"], 18749), KEY_FILE.read_bytes())
         except (OSError, ValueError):
             peers = None
     with LOCK:
@@ -414,9 +952,11 @@ def change_usage(device_id, action, owner, revision):
             elif peers is not None:
                 clients = excluding_monitor(peers.get(str(ch.port)), ch.monitor)
             else:
-                if time.monotonic() - remote_seen > 3:
+                if not fresh(device["host"], time.monotonic(), 3):
                     return False
-                clients = excluding_monitor(remote_clients.get(str(ch.port)), ch.monitor)
+                clients = excluding_monitor(
+                    reports[device["host"]][1].get(str(ch.port)), ch.monitor
+                )
             if clients != []:
                 return False
         return save(dict(device, owner=owner))
@@ -429,15 +969,62 @@ def native_payload(port, data):
                 ch.traffic.feed(data)
 
 
+def describe(d, now):
+    public = {k: v for k, v in d.items() if k != "history"}
+    public["available"] = available(d, now)
+    public["history_count"] = len(d["history"])
+    public["firmware_changes"] = sum("固件" in e["action"] for e in d["history"])
+    public["former_customers"] = list(
+        dict.fromkeys(
+            e["before"]["customer"]
+            for e in reversed(d["history"])
+            if e["before"]["customer"] and e["before"]["customer"] != d["customer"]
+        )
+    )
+    return public
+
+
+def lan_snapshot():
+    with LOCK:
+        now = time.monotonic()
+        return dict(
+            time=time.strftime("%H:%M:%S"),
+            devices=[
+                {
+                    **{
+                        k: d[k]
+                        for k in ("name", "host", "position", "channels", "owner", "lifecycle")
+                    },
+                    "available": available(d, now),
+                }
+                for d in DEVICES
+            ],
+            channels=[
+                dict(
+                    id=c.id,
+                    state=c.status(now),
+                    clients=c.clients
+                    if now - heartbeat < 6 and (c.host == LOCAL or fresh(c.host, now))
+                    else None,
+                )
+                for c in CHANNELS
+            ],
+        )
+
+
 def snapshot():
     with LOCK:
         now = time.monotonic()
         return dict(
             time=time.strftime("%H:%M:%S"),
-            devices=[dict(d, available=available(d, now)) for d in DEVICES],
+            devices=[describe(d, now) for d in DEVICES],
+            mappings=LOCAL_MAPPING.copy(),
+            remote_ports=sorted(REMOTE_PORTS),
             native=native,
-            agent=agent_status(now),
-            remote=REMOTE,
+            agent=agent_status(now) if now - heartbeat < 6 else "采样延迟，暂不可分配",
+            remote=REMOTE or next(iter(stations), None),
+            stations=discovery(now),
+            lan_url=lan_url,
             catalog=len(NAMES),
             analysis=ANALYZER.is_file(),
             channels=[c.info(now) for c in CHANNELS],
@@ -468,7 +1055,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/":
             page = (ROOT / "index.html").read_text(encoding="utf-8").replace("SESSION_TOKEN", TOKEN)
             self.reply(page.encode(), "text/html")
-        elif self.path == "/profiles":
+        elif self.path == "/health":
+            with LOCK:
+                result = json.dumps(health()).encode()
+            self.reply(result)
+        elif self.path == "/history":
+            with LOCK:
+                payload = json.dumps({d["id"]: d["history"] for d in DEVICES}).encode()
+            self.reply(payload)
+        elif self.path.partition("?")[0] == "/profiles":
             page = (
                 (ROOT / "profiles.html").read_text(encoding="utf-8").replace("SESSION_TOKEN", TOKEN)
             )
@@ -539,7 +1134,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError
                 data = json.loads(self.rfile.read(size))
                 with LOCK:
-                    ch = next(c for c in CHANNELS if c.id == data["id"] and not c.baud)
+                    ch = next(
+                        c
+                        for c in CHANNELS
+                        if c.id == data["id"] and not (native and c.host == LOCAL)
+                    )
                     if (
                         not ch.connected
                         or ch.pending
@@ -547,7 +1146,7 @@ class Handler(BaseHTTPRequestHandler):
                         or ch.device["owner"]
                         or not ch.device["active"]
                         or not ch.allowed
-                        or (ch.clients is None and data.get("confirmed") is not True)
+                        or ch.clients is None
                     ):
                         return self.send_error(409)
                     ch.pending = True
@@ -555,16 +1154,28 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(b"{}")
             except (ValueError, TypeError, KeyError, StopIteration):
                 return self.send_error(400)
-        if self.path != "/save":
+        actions = {
+            "/save": save,
+            "/life": transition,
+            "/add": add_device,
+            "/station": register_station,
+            "/pair": pair,
+        }
+        if self.path not in actions:
             return self.send_error(404)
         try:
             size = int(self.headers["Content-Length"])
             if not 0 < size < 65536:
                 raise ValueError
-            if not save(json.loads(self.rfile.read(size))):
+            change = actions[self.path]
+            if not change(json.loads(self.rfile.read(size))):
                 return self.send_error(409)
-        except (ValueError, TypeError, KeyError, StopIteration):
-            return self.send_error(400)
+        except (ValueError, TypeError, KeyError, StopIteration, AttributeError) as exc:
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": str(exc)}).encode())
+            return
         except OSError:
             return self.send_error(500)
         self.reply(b"{}")
@@ -592,6 +1203,18 @@ def main():
             if "channels" in json.load(res):
                 webbrowser.open(URL)
         return
+    logging.basicConfig(
+        handlers=[
+            RotatingFileHandler(
+                ROOT / "monitor.log",
+                maxBytes=1024 * 1024,
+                backupCount=2,
+                encoding="utf8",
+                delay=True,
+            )
+        ],
+        level=logging.WARNING,
+    )
     ensure_key(KEY_FILE)
     if not (ROOT / "site.json").exists():
         (ROOT / "site.json").write_bytes((ROOT / "site.example.json").read_bytes())
@@ -601,13 +1224,22 @@ def main():
     check_mapping()
     for ch in CHANNELS:
         if ch.host != LOCAL or not native:
-            threading.Thread(target=ch.run, daemon=True).start()
+            threading.Thread(target=guarded, args=(ch.run,), daemon=True).start()
     tasks = [sample, server.serve_forever]
-    if REMOTE:
-        tasks.extend([read_agent, fallback])
+    if CENTRAL[0]:
+        tasks.extend([read_agent, watch_stations])
+    if SITE.get("lan_readonly") and CENTRAL[0]:
+        global lan_url
+        from lan_view import start_view
+
+        try:
+            lan_url = start_view(CENTRAL[0], ADDRESS[1], ROOT, lan_snapshot)
+        except OSError as exc:
+            event("局域网看板未启动 " + str(exc))
     for task in tasks:
-        threading.Thread(target=task, daemon=True).start()
-    webbrowser.open(URL)
+        threading.Thread(target=guarded, args=(task,), daemon=True).start()
+    if not SITE.get("quiet_start"):
+        webbrowser.open(URL)
     try:
         if native:
             from serial_lan_bridge import app

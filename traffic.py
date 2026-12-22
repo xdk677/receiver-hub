@@ -132,7 +132,11 @@ class Traffic:
         self._expire(now)
 
     def _expire(self, now):
-        while self.chunks and (now - self.chunks[0][0] >= 15 or self.retained > 8 * 1024 * 1024):
+        while self.chunks and (
+            now - self.chunks[0][0] >= 15
+            or self.retained > 2 * 1024 * 1024
+            or len(self.chunks) > 4096
+        ):
             self.retained -= len(self.chunks.popleft()[1])
         while self.buckets and now - self.buckets[0][0] >= 15:
             self.buckets.popleft()

@@ -13,6 +13,7 @@ from .models import DeviceProfile
 from .protocol import (
     QUERY_COMMANDS,
     evidence_score,
+    incomplete_frame,
     parse_board_identity,
     parse_version,
     query_frame,
@@ -650,15 +651,25 @@ class DeviceBridge:
             for attempt in range(max(1, self._timing.baud_scan_rounds)):
                 if best_score >= self._timing.evidence_threshold:
                     break
-                for candidate in self.profile.effective_candidates:
+                rates = self.profile.effective_candidates
+                order = dict.fromkeys((original_baud, 115200, 921600, 460800, *rates))
+                for candidate in (rate for rate in order if rate in rates or rate == original_baud):
+                    if best_score >= self._timing.evidence_threshold:
+                        break
+                    if self._clients and select.select(list(self._clients), [], [], 0)[0]:
+                        raise InterruptedError
                     if self._stop_event.is_set():
                         raise InterruptedError
-                    self._clear_serial_input()
-                    self._set_baud(candidate)
+                    if candidate != self._current_baud:
+                        self._clear_serial_input()
+                        self._set_baud(candidate)
                     window = self._timing.baud_scan_window
                     # Include a full 1 Hz reporting cycle if the fast scan found nothing.
                     if attempt and window >= 0.18:
-                        window = max(window, 1.2)
+                        window = max(window, 1.25)
+                    self._update(
+                        "scanning", f"第 {attempt + 1} 轮 · 正在校验 {candidate} bps", notify=True
+                    )
                     captured = self._capture_serial(window)
                     score = evidence_score(captured)
                     if score > best_score:
@@ -699,6 +710,8 @@ class DeviceBridge:
                 )
         except InterruptedError:
             self._restore_baud(original_baud)
+            self._next_scan_at = time.monotonic() + self._timing.baud_scan_idle
+            self._update("waiting", f"已暂停扫描，保持 {original_baud} bps", notify=True)
         except Exception as error:
             self._serial_failed(error)
 
@@ -707,18 +720,30 @@ class DeviceBridge:
         if serial_port is None:
             return b""
         deadline = time.monotonic() + duration
-        chunks: list[bytes] = []
-        while time.monotonic() < deadline and not self._stop_event.is_set():
-            try:
-                waiting = int(serial_port.in_waiting)
-                if waiting > 0:
-                    chunk = serial_port.read(min(waiting, 256 * 1024))
-                    if chunk:
-                        chunks.append(chunk)
-            except Exception:
-                raise
+        data = bytearray()
+        limit = deadline + 2.5
+        check_at = 0.0
+        while not self._stop_event.is_set():
+            if self._clients and select.select(list(self._clients), [], [], 0)[0]:
+                raise InterruptedError
+            now = time.monotonic()
+            waiting = int(serial_port.in_waiting)
+            if waiting:
+                data.extend(serial_port.read(min(waiting, 256 * 1024)))
+            if data and (now >= check_at or now >= deadline):
+                if evidence_score(bytes(data)) >= self._timing.evidence_threshold:
+                    return bytes(data)
+                check_at = now + 0.05
+            if len(data) >= 512 * 1024:
+                break
+            if now >= deadline:
+                need = incomplete_frame(bytes(data))
+                if not need or now >= limit:
+                    break
+                deadline = min(limit, now + max(0.12, need * 11 / self._current_baud + 0.05))
+                limit = deadline if need > 32 else limit
             time.sleep(0.005)
-        return b"".join(chunks)
+        return bytes(data)
 
     def _run_query(self, kind: str) -> None:
         if self._serial is None or self._clients:

@@ -14,9 +14,15 @@ site.json
 devices.json
 settings.json
 settings.tmp
+stations.json
+stations.tmp
+private-agents/
+lan-access.key
 samples/
 logs/
 *.log
 *.dat
 *.mat
 *.zip
+
+settings.bak*

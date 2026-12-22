@@ -22,14 +22,6 @@ _BOARD_PATTERNS = {
     ),
     "factory_type": re.compile(r"(?:FactoryType|Factory\s+Type)\s*:\s*([^\r\n*]+)", re.IGNORECASE),
 }
-_STRONG_TEXT_MARKERS = (
-    b"$BDVER,",
-    b"BOARD HW TYPE:",
-    b"BOARDHWTYPE:",
-    b"BATCHNUM:",
-    b"FACTORYTYPE:",
-    b"<OK",
-)
 
 
 @dataclass(frozen=True)
@@ -165,8 +157,33 @@ def evidence_score(data: bytes) -> int:
         return 0
     score = _nmea_frame_count(data) * 32
     score += _rtcm_frame_count(data) * 32
-    upper = data.upper()
-    for marker in _STRONG_TEXT_MARKERS:
-        if marker in upper:
-            score += 48
+
+    for m in re.finditer(rb"[#%]([A-Za-z][ -)+-~]{2,16384})\*([0-9a-fA-F]{8})", data):
+        if zlib.crc32(m[1], 0xFFFFFFFF) ^ 0xFFFFFFFF == int(m[2], 16):
+            score += 32
     return score + 32 * _binary_frame_count(data)
+
+
+def incomplete_frame(data: bytes) -> int:
+    """Expected remaining octets at a dwell boundary. Never counts as evidence."""
+    i = data.rfind(b"\xaa\x44")
+    if i >= 0:
+        b = data[i:]
+        if len(b) < 4:
+            return 32
+        if b[2] == 0x12 and 20 <= b[3] <= 64:
+            if len(b) < 10:
+                return 32
+            return max(0, b[3] + int.from_bytes(b[8:10], "little") + 4 - len(b))
+        if b[2] == 0x13:
+            return max(0, 16 + b[3] - len(b))
+    for m in re.finditer(rb"\xd3[\x00-\x03]", data[-1029:]):
+        b = data[-1029:][m.start() :]
+        if len(b) < 3:
+            return 32
+        need = 6 + int.from_bytes(b[1:3], "big") - len(b)
+        if need > 0:
+            return need
+    if re.search(rb"[$#%][A-Za-z]{2,}[ -~]{0,2048}$", data[-2052:]):
+        return 256
+    return 0

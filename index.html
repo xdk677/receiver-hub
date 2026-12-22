@@ -76,12 +76,18 @@ canvas{height:34px;margin:5px 0}
 #frames th:first-child,#frames td:first-child{text-align:left}
 #frames tr:first-child td{color:#006f60;font-weight:600}
 .inspect{color:#087868;padding:2px 7px;font-size:12px}
+article{align-self:start}.life-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+.life-actions a{font-size:13px;color:#126552;text-decoration:none;border:1px solid #c9dedb;padding:4px 9px;border-radius:6px}
+.life-actions a:hover{background:#def6ef}.life-actions a.warn{border-color:#efd6ae;color:#a04f0b}
+.identity-line{font-size:13px;margin-top:5px;color:#365769;overflow-wrap:anywhere}
+.notice{border-radius:8px;padding:9px 11px;background:#fff5e3;color:#8b4b09;margin-top:9px;font-size:13px}
+#devices{align-items:start}.location{font-size:13px}
 </style>
-<header><nav><strong><span class="logo">▂▅▇</span>ReceiverHub　<span id="bridge">SerialLanBridge</span></strong><div class="row"><button id="analyze">打开数据分析</button><a href="/profiles">设备档案</a><a href="/plan" target="_blank">机架部署规划 ↗</a></div></nav></header>
+<header><nav><strong><span class="logo">▂▅▇</span>ReceiverHub　<span id="bridge">SerialLanBridge</span></strong><div class="row"><button id="analyze">打开数据分析</button><a href="/profiles?action=新增设备">＋ 添加设备 / 自动扫描</a><a href="/profiles">设备资产库</a><a href="/profiles?view=history">变更履历</a><a href="/plan" target="_blank">机架部署规划 ↗</a></div></nav></header>
 <main>
 <div class="title"><div><h1>设备使用看板</h1><p>工作电脑　·　<span id="agent"></span></p></div><span class="tag" id="live">正在连接</span></div>
 <div id="content" hidden>
-<div class="stats"><div>在线设备 / 已登记<strong id="online"></strong></div><div>使用中<strong id="busy"></strong></div><div>占用未知<strong id="unknown"></strong></div><div>有数据 / 总通道<strong id="links"></strong></div><div>接收总速率<strong id="speed"></strong></div></div>
+<div class="stats"><div>在线设备 / 在架<strong id="online"></strong></div><div>使用中<strong id="busy"></strong></div><div>占用未知<strong id="unknown"></strong></div><div>有数据 / 总通道<strong id="links"></strong></div><div>接收总速率<strong id="speed"></strong></div></div>
 <div class="tabs" id="filters"></div>
 <div id="devices"></div><p id="empty" hidden>当前筛选条件下没有设备。</p>
 <section><div class="row"><h3>状态记录</h3><small>本次运行 · 最近 100 条</small></div><div id="events"></div></section>
@@ -96,7 +102,7 @@ canvas{height:34px;margin:5px 0}
 <label>使用人<input id="owner" maxlength="40" placeholder="填写姓名登记，清空即释放登记"></label>
 <label>设备名称<input id="alias" required maxlength="40"></label>
 <label>位置<input id="position" required maxlength="40" placeholder="例如 A-02-01"></label>
-<label>SN / BatchNum<input id="sn" maxlength="48" placeholder="待核对"></label>
+<label>SN / BatchNum（换机请在资产库操作）<input id="sn" maxlength="48" placeholder="待核对"></label>
 <label>备注<input id="note" maxlength="120" placeholder="测试项目、预计结束时间等"></label>
 <label><input id="active" type="checkbox"> 启用数据监测</label>
 <p>登记只更新看板。释放登记后仍有客户端连接的设备，继续显示使用中。</p><br>
@@ -123,7 +129,7 @@ function graph(canvas,values){
   ctx.fill()
 }
 let filter='全部设备', editing
-const filters=['全部设备','使用中','空闲','不可用','占用未知','数据异常','本机','远端']
+const filters=['全部设备','使用中','空闲','不可用','占用未知','数据异常','映射已移除','待核对','本机','远端']
 filters.forEach(name=>{
   const button=document.createElement('button')
   button.textContent=name
@@ -168,7 +174,7 @@ function render(data){
   if($('frames').open)redrawFrames()
   $('content').hidden=false
   $('live').className='tag ok'
-  $('live').textContent='每秒更新 · '+data.time
+  $('live').textContent='实时更新 · '+data.time
   $('agent').textContent=data.agent
   $('analyze').textContent=data.analysis?'数据分析 · KB-00115':'分析包未就绪'
   $('analyze').disabled=!data.analysis
@@ -179,29 +185,46 @@ function render(data){
   const channels=data.channels
   let count=0,busy=0,unknown=0,shown=0
   data.devices.forEach((d,i)=>{
+    if(d.lifecycle!=='在架'){
+      const old=$('card'+i)
+      if(old)old.remove()
+      return
+    }
     const ports=channels.filter(c=>d.channels.some(p=>c.id===d.host+':'+p.port))
     const n=ports.filter(good).length
     const usage=useState(d,ports)
     const local=d.host==='127.0.0.1'
     if(n) count++
     if(usage.state==='使用中')busy++
-    if(usage.state==='占用未知')unknown++
-    const state=!d.active?'暂停监测':!n?'暂无数据':n===ports.length?'在线':'部分通道异常'
+    const mapping=d.mapping_issue||ports.find(c=>c.state==='配置不可读')?.state
+    if(usage.state==='占用未知'&&!mapping)unknown++
+    const mismatch=d.detected_sn
+    const state=mismatch?'SN 待核对':mapping||(!d.active?'暂停监测':!n?'离线':n===ports.length?'在线':'部分通道异常')
     let card=$('card'+i)
     if(!card){
       card=document.createElement('article')
       card.id='card'+i
-      card.innerHTML='<div class="row"><div class="device"></div><button>登记 / 管理</button></div><div class="assignment"></div><div class="meta"></div><p class="note"></p><div class="ports"></div><div class="row location"><span></span><a style="color:#007565">编辑档案</a></div>'
+      card.innerHTML='<div class="row"><div class="device"></div><button>登记 / 管理</button></div><div class="assignment"></div><div class="meta"></div><div class="identity-line"></div><div class="notice" hidden></div><div class="life-actions"></div><p class="note"></p><div class="ports"></div><div class="row location"><span></span><a style="color:#007565">编辑档案</a></div>'
       card.querySelector('button').onclick=()=>editDevice(i)
       $('devices').append(card)
     }
-    card.hidden=!['全部设备',usage.state,local?'本机':'远端',d.active&&n<ports.length?'数据异常':''].includes(filter)
+    card.hidden=!['全部设备',mapping||usage.state,(d.review||mismatch||mapping)?'待核对':'',local?'本机':'远端',d.active&&n<ports.length?'数据异常':''].includes(filter)
     if(card.hidden)return
     shown++
     card.className=usage.state==='使用中'?'assigned':''
-    card.querySelector('.device').innerHTML='<h2>'+escapeText(d.name)+'</h2>'+badge(state,!d.active?'off':n===ports.length?'ok':'')
+    card.querySelector('.device').innerHTML='<h2>'+escapeText(d.name)+'</h2>'+badge(state,state==='在线'?'ok':state==='离线'?'off':'')
     card.querySelector('.assignment').innerHTML=badge(usage.state,usage.state==='使用中'?'busy':usage.state==='空闲'?'ok':'off')+'<small>'+escapeText(usage.desc)+'</small>'
-    const network=ports.find(c=>!c.baud)
+    const link=(action)=>'/profiles?action='+encodeURIComponent(action)+'#'+encodeURIComponent(d.id)
+    const buttons=['切换客户','更新固件','重新绑定','下架','履历']
+    if(mismatch)buttons.unshift('更换设备')
+    card.querySelector('.life-actions').innerHTML=buttons.map(a=>'<a class="'+(['下架','更换设备'].includes(a)?'warn':'')+'" href="'+link(a)+'">'+(a==='下架'?'确认下架':a==='履历'?'履历 '+d.history_count:a)+'</a>').join('')
+    const line=card.querySelector('.identity-line')
+    line.textContent='客户　'+(d.customer||'未登记')+'　·　项目　'+(d.project||'未登记')
+    const notice=card.querySelector('.notice')
+    notice.hidden=!(mapping||mismatch||d.review)
+    notice.textContent=mismatch?'实测 SN '+mismatch+' 与原档案不同，请核对后更换设备。':mapping?'请核对网桥配置，重新绑定或确认下架。历史记录将保留。':'固件已更新，请在档案中确认客户和项目。'
+    if(mapping&&!d.owner&&!ports.some(c=>c.clients?.length))card.querySelector('.assignment').textContent='暂停分配'
+    const network=ports.find(c=>c.state==='有数据')||ports[0]
     if(network){
       let controls=card.querySelector('.identity')
       if(!controls){
@@ -211,7 +234,7 @@ function render(data){
         card.querySelector('.meta').after(controls)
       }
       const button=controls.querySelector('button')
-      button.disabled=(data.native&&local)||network.pending||usage.state==='使用中'||!d.active||['转发未连接','远端未监听','待核对映射'].includes(network.state)
+      button.disabled=network.clients==null||!!mapping||(data.native&&local)||network.pending||usage.state==='使用中'||!d.active||['转发未连接','远端未监听','待核对映射'].includes(network.state)
       controls.querySelector('small').textContent=(data.native&&local?'请在网桥窗口查询':network.query)||(usage.state==='使用中'?'释放使用后可查询':'')
       button.onclick=async()=>{
         const unknown=network.clients===null
@@ -223,17 +246,19 @@ function render(data){
     }
     const actual=ports.find(c=>c.live_sn)
     const changed=ports.some(c=>c.live_sn&&d.sn&&c.live_sn!==d.sn)
-    const serial=actual?actual.live_sn:d.sn
-    const version=ports.find(c=>c.live_version)?.live_version||d.version
-    card.querySelector('.meta').textContent=[actual?'实测 SN':'登记 SN',serial||'待核对',d.board,version].filter(Boolean).join('  ')
+    const serial=d.sn||actual?.live_sn
+    const version=mismatch?d.version:ports.find(c=>c.live_version)?.live_version||d.version
+    card.querySelector('.meta').textContent=[actual&&!mismatch?'实测 SN':'登记 SN',serial||'待核对',d.board,version].filter(Boolean).join('  ')
     card.querySelector('.note').textContent=(changed?'SN 与登记不符，请核对。 ':'')+[d.purpose?.slice(0,60),d.note].filter(Boolean).join(' · ')
     card.querySelector('.location a').href='/profiles#'+encodeURIComponent(d.id)
     card.querySelector('.location span').textContent=d.position+'　·　'+(local?'127.0.0.1':d.host)
-    card.querySelector('.ports').innerHTML=ports.map(portHTML).join('')
-    ports.forEach(c=>graph($('chart'+c.id),c.rates))
+    const visible=ports.filter(c=>!['映射已移除','映射已变更','配置不可读'].includes(c.state))
+    card.querySelector('.ports').innerHTML=visible.map(portHTML).join('')+(mapping?'<small>原映射　'+escapeText(ports.map(c=>c.com+' / '+c.port).join('，'))+'</small>':'')
+    if(!visible.length)card.querySelector('.identity')?.remove()
+    visible.forEach(c=>graph($('chart'+c.id),c.rates))
   })
   $('empty').hidden=shown>0
-  $('online').textContent=count+' / '+data.devices.length
+  $('online').textContent=count+' / '+data.devices.filter(d=>d.lifecycle==='在架').length
   $('busy').textContent=busy
   $('unknown').textContent=unknown
   $('links').textContent=channels.filter(good).length+' / '+channels.length
@@ -244,6 +269,7 @@ function editDevice(index){
   const d=current.devices[index]
   editing=d
   $('sn').value=d.sn
+  $('sn').readOnly=!!d.sn
   $('endpoint').textContent=d.host+' · '+d.channels.map(c=>c.port).join(' / ')
   $('owner').value=d.owner
   $('alias').value=d.name
@@ -295,11 +321,11 @@ async function poll(){
   try{
     const res=await fetch('/status',{signal:controller.signal})
     const data=await res.json()
-    if(!stopped)render(data)
+    if(!stopped&&(!document.hidden||!current))render(data)
   }catch{if(!stopped)disconnected('监测服务失联 · 正在重连')}
   finally{
     clearTimeout(timer)
-    if(!stopped)setTimeout(poll,1000)
+    if(!stopped)setTimeout(poll,document.hidden?12000:1500)
   }
 }
 poll()

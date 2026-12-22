@@ -9,7 +9,7 @@ import argparse
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
 DIST = ROOT / "dist"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 APPS = {
     "ReceiverHub": ("launcher.py", True),
     "SerialLanBridge-Hub": ("bridge_entry.py", True),
@@ -17,7 +17,7 @@ APPS = {
     "ReceiverCLI": ("devices_cli.py", False),
 }
 RESOURCES = ("index.html", "profiles.html", "rack-plan.html", "site.example.json",
-             "devices.example.json", "README.md", "CHANGELOG.md")
+             "devices.example.json", "README.md", "CHANGELOG.md","WatchHub.ps1")
 
 
 def build(name):

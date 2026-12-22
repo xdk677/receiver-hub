@@ -20,6 +20,8 @@ def list_devices():
     result = []
     for device in state["devices"]:
         ids = [device["host"] + ":" + str(c["port"]) for c in device["channels"]]
+        if device["lifecycle"] != "在架":
+            ids = []
         channels = [ports[key] for key in ids]
 
         def identity(field, default):
@@ -28,10 +30,18 @@ def list_devices():
         result.append(
             dict(
                 id=device["id"],
+                asset_id=device["asset_id"],
+                customer=device["customer"],
+                lifecycle=device["lifecycle"],
+                review=device["review"],
+                detected_sn=device["detected_sn"],
+                mapping_issue=device["mapping_issue"],
                 name=device["name"],
                 position=device["position"],
-                sn=identity("live_sn", device["sn"]),
-                version=identity("live_version", device["version"]),
+                sn=device["sn"] or identity("live_sn", ""),
+                version=device["version"]
+                if device["detected_sn"]
+                else identity("live_version", device["version"]),
                 purpose=device["purpose"],
                 project=device["project"],
                 model=device["model"],
@@ -51,7 +61,7 @@ def list_devices():
 def main():
     parser = argparse.ArgumentParser(description="ReceiverHub 设备查询、登记与释放")
     parser.add_argument(
-        "action", choices=["free", "list", "claim", "release"], nargs="?", default="free"
+        "action", choices=["free", "list", "claim", "release", "history"], nargs="?", default="free"
     )
     parser.add_argument("device", nargs="?", help="设备全名、SN 或设备 ID")
     parser.add_argument("--owner", help="使用人")
@@ -60,18 +70,39 @@ def main():
     if args.action in ("claim", "release") and (not args.device or not args.owner):
         parser.error("请指定设备和 --owner 使用人")
     devices = list_devices()
+    if args.action == "history":
+        with client.open(BASE + "/history", timeout=5) as response:
+            history = json.load(response)
+        return [
+            dict(id=d["id"], asset_id=d["asset_id"], name=d["name"], **e)
+            for d in devices
+            if not args.device or args.device in (d["id"], d["sn"], d["name"], d["asset_id"])
+            for e in history.get(d["id"], [])
+            if not args.search
+            or args.search.casefold() in json.dumps(e, ensure_ascii=False).casefold()
+        ]
     if args.search:
         devices = [
             d
             for d in devices
             if any(
                 args.search.casefold() in d[k].casefold()
-                for k in ("purpose", "project", "name", "model", "sn")
+                for k in (
+                    "purpose",
+                    "project",
+                    "name",
+                    "model",
+                    "sn",
+                    "customer",
+                    "version",
+                    "lifecycle",
+                    "asset_id",
+                )
             )
         ]
     if args.action in ("free", "list"):
         return [d for d in devices if args.action == "list" or d["available"]]
-    matches = [d for d in devices if args.device in (d["name"], d["id"], d["sn"])]
+    matches = [d for d in devices if args.device in (d["name"], d["id"], d["sn"], d["asset_id"])]
     if len(matches) != 1:
         raise ValueError("未找到唯一设备，请使用 list 返回的设备 ID")
     device = matches[0]
