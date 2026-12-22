@@ -2,8 +2,14 @@ import json
 import time
 import hub
 from lan_view import filtered
+from lan_view import PAGE
 from traffic import Traffic
 import occupancy
+
+
+def test_lan_page_preserves_js_separator():
+    assert r".join('\n')" in PAGE
+    assert "SESSION_TOKEN" not in PAGE
 
 
 def test_discovery_follows_changed_bridge(tmp_path, monkeypatch):

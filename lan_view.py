@@ -7,7 +7,7 @@ import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-PAGE = """<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+PAGE = r"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ReceiverHub · 局域网看板</title>
 <style>body{margin:0;background:#f2f6f8;color:#153449;font:15px/1.65 "Microsoft YaHei",sans-serif}header{padding:18px 5%;background:#102e42;color:white;font-size:18px}main{margin:32px 5%}input,button{font:inherit;border:1px solid #ccdae3;padding:10px;border-radius:8px}button{background:#007665;color:white;cursor:pointer}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,305px),1fr));gap:16px}article{padding:20px;background:white;border:1px solid #d9e7ec;border-radius:13px;white-space:pre-line;overflow-wrap:anywhere}b{display:block;font-size:18px;margin-bottom:10px;color:#007360}p{color:#516a7e}</style>
 <header>ReceiverHub　设备使用看板 · 只读</header>
