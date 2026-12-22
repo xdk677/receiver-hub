@@ -133,7 +133,7 @@ function select(d){
 async function load(){
  data=await api('/status')
  select(data.devices.find(d=>d.id===selectedId)||data.devices[0])
- $('lan').textContent=data.lan_url?'局域网只读看板　'+data.lan_url+'　访问码保存在平台目录 lan-access.key':''
+ $('lan').textContent=data.lan_url?'局域网看板　'+data.lan_url+'　查看码在 lan-access.key，启用管理时使用独立的 lan-manage.key':''
 }
 function run(a){
  if(a==='履历')return timeline(record.id)

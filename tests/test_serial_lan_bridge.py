@@ -715,6 +715,7 @@ def test_claim_conflicts_and_owner_release(monkeypatch, tmp_path):
     monkeypatch.setattr(hub, "CHANNELS", [ch])
     monkeypatch.setattr(hub, "SETTINGS", tmp_path / "settings.json")
     monkeypatch.setattr(hub, "tcp_rows", lambda: [])
+    monkeypatch.setattr(hub, "heartbeat", hub.time.monotonic())
     monkeypatch.setattr(hub, "local_clients", lambda *_: {4200: []})
     assert not hub.change_usage(d["id"], "claim", "A", 0)
     ch.clients = []

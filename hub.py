@@ -982,7 +982,7 @@ def change_usage(device_id, action, owner, revision):
         if action == "release":
             if device["owner"] != owner:
                 return False
-            return save(dict(device, owner=""))
+            return save(dict(device, owner="", operator=owner))
         if action != "claim" or not available(device, time.monotonic()):
             return False
     # Refresh connection evidence before committing. Do not hold the UI lock during I/O.
@@ -1012,7 +1012,7 @@ def change_usage(device_id, action, owner, revision):
                 )
             if clients != []:
                 return False
-        return save(dict(device, owner=owner))
+        return save(dict(device, owner=owner, operator=owner))
 
 
 def native_payload(port, data):
@@ -1037,6 +1037,36 @@ def describe(d, now):
     return public
 
 
+LAN_FIELDS = tuple(k for k in FIELDS if k != "owner")
+
+
+def lan_profile(device_id, fields=None, revision=None, operator=None):
+    with LOCK:
+        d = next((x for x in DEVICES if x["id"] == device_id and x["lifecycle"] == "在架"), None)
+        if d is None:
+            return None
+        if fields is None:
+            return dict(
+                id=d["id"],
+                revision=d["revision"],
+                review=d["review"],
+                fields={k: d[k] for k in LAN_FIELDS},
+            )
+        if revision != d["revision"]:
+            return False
+        if any(
+            k not in LAN_FIELDS or not isinstance(v, str)
+            for k, v in fields.items()
+            if k != "confirmed_project"
+        ):
+            raise ValueError("仅可修改设备档案字段")
+        if type(fields.get("confirmed_project", False)) is not bool:
+            raise ValueError("确认标记不正确")
+        return save(
+            dict(fields, id=device_id, revision=revision, active=d["active"], operator=operator)
+        )
+
+
 def lan_snapshot():
     with LOCK:
         now = time.monotonic()
@@ -1046,7 +1076,16 @@ def lan_snapshot():
                 {
                     **{
                         k: d[k]
-                        for k in ("name", "host", "position", "channels", "owner", "lifecycle")
+                        for k in (
+                            "id",
+                            "revision",
+                            "name",
+                            "host",
+                            "position",
+                            "channels",
+                            "owner",
+                            "lifecycle",
+                        )
                     },
                     "available": available(d, now),
                 }
@@ -1282,13 +1321,22 @@ def main():
     tasks = [sample, server.serve_forever]
     if CENTRAL[0]:
         tasks.extend([read_agent, watch_stations])
-    if SITE.get("lan_readonly") and CENTRAL[0]:
+    if (SITE.get("lan_readonly") is True or SITE.get("lan_management") is True) and CENTRAL[0]:
         global lan_url
         from lan_view import start_view
 
         try:
-            lan_url = start_view(CENTRAL[0], ADDRESS[1], ROOT, lan_snapshot)
-        except OSError as exc:
+            lan_url = start_view(
+                CENTRAL[0],
+                ADDRESS[1],
+                ROOT,
+                lan_snapshot,
+                subnets=SITE.get("lan_subnets"),
+                management=SITE.get("lan_management") is True,
+                profile=lan_profile,
+                usage=change_usage,
+            )
+        except (OSError, ValueError) as exc:
             event("局域网看板未启动 " + str(exc))
     for task in tasks:
         threading.Thread(target=guarded, args=(task,), daemon=True).start()
