@@ -8,6 +8,27 @@ import hub
 import lan_view
 
 
+def test_dashboard_startup_without_listeners(monkeypatch):
+    monkeypatch.setattr(hub, "tcp_rows", lambda: [])
+
+    def check(args, **kwargs):
+        assert "/FI" not in args
+        return b'"ReceiverHub.exe","123"'
+
+    monkeypatch.setattr(hub.subprocess, "check_output", check)
+    assert not hub.existing_bridge()
+    monkeypatch.setattr(
+        hub.subprocess, "check_output", lambda *a, **kw: b'"SerialLanBridge-Hub-v1.2.0.exe","321"'
+    )
+    assert hub.existing_bridge()
+
+    def failed(*a, **kw):
+        raise hub.subprocess.CalledProcessError(1, "tasklist")
+
+    monkeypatch.setattr(hub.subprocess, "check_output", failed)
+    assert hub.existing_bridge()
+
+
 def test_network_boundaries():
     # Documentation-only networks stand in for two local subnets.
     nets = lan_view.networks("192.0.2.2", ["192.0.2.0/24", "198.51.100.0/24"])

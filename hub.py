@@ -1275,13 +1275,21 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def existing_bridge():
-    if any(state == 2 and port in LOCAL_PORTS for state, addr, port, *_ in tcp_rows()):
+    try:
+        if any(state == 2 and port in LOCAL_PORTS for state, addr, port, *_ in tcp_rows()):
+            return True
+        # tasklist accepts a trailing wildcard only. Match versioned EXEs locally.
+        listing = subprocess.check_output(
+            ["tasklist.exe", "/FO", "CSV", "/NH"],
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        logging.warning("Could not determine bridge state, starting dashboard only")
         return True
-    listing = subprocess.check_output(
-        ["tasklist.exe", "/FO", "CSV", "/NH", "/FI", "IMAGENAME eq SerialLanBridge*.exe"],
-        creationflags=subprocess.CREATE_NO_WINDOW,
+    return any(
+        line.lstrip(b'"').lower().startswith(b"seriallanbridge") for line in listing.splitlines()
     )
-    return b"seriallanbridge" in listing.lower()
 
 
 def main():
