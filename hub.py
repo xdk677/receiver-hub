@@ -46,7 +46,9 @@ STOP = threading.Event()
 LOCAL = "127.0.0.1"
 lan_url = ""
 DEVICES = inventory(inventory_path(), REMOTE)
-PROFILE_FIELDS = dict(purpose=4000, project=160, contact=100, wiring=1500, limits=1500, model=100)
+PROFILE_FIELDS = dict(
+    target_version=100, purpose=4000, project=160, contact=100, wiring=1500, limits=1500, model=100
+)
 FIELDS = dict(
     name=40, position=40, note=120, owner=40, sn=48, customer=100, version=100, **PROFILE_FIELDS
 )
@@ -55,6 +57,7 @@ TRACKED = (
     "name",
     "sn",
     "version",
+    "target_version",
     "customer",
     "project",
     "position",
@@ -202,6 +205,8 @@ def save(data):
         if changes["customer"] != d["customer"] or changes["project"] != d["project"]:
             actions.append("客户 / 项目切换")
             changes["review"] = False
+        if changes["target_version"] != d["target_version"]:
+            actions.append("更新目标版本")
         if changes["version"] != d["version"]:
             actions.append("固件变更")
             changes["review"] = not data.get("confirmed_project", False)
@@ -465,6 +470,7 @@ class Channel:
             last=round(now - self.last) if self.last else None,
             traffic=self.traffic.rows(),
             startup_size=self.startup.size(),
+            quality=self.traffic.quality(now),
         )
 
     def perform_query(self, stream):
@@ -1036,6 +1042,67 @@ def native_payload(port, data):
                 ch.traffic.feed(data)
 
 
+def firmware_check(d, ports):
+    target = d.get("target_version", "").strip()
+    actual = sorted({c.live_version for c in ports if c.live_version and c.connected and c.allowed})
+    if d.get("detected_sn"):
+        return "身份待核对"
+    if len(actual) > 1:
+        return "通道版本冲突"
+    if not target:
+        return "未设目标"
+    if not actual:
+        return "待实测"
+    return "一致" if actual[0].strip().casefold() == target.casefold() else "固件不符"
+
+
+def batch_edit(data):
+    fields = data["fields"]
+    rows = data["devices"]
+    operator = data["operator"].strip()
+    if (
+        not operator
+        or len(operator) > 60
+        or not isinstance(rows, list)
+        or not 1 <= len(rows) <= 300
+    ):
+        raise ValueError("请填写操作人并选择 1 至 300 台在架设备")
+    if (
+        not isinstance(fields, dict)
+        or not fields
+        or not set(fields)
+        <= {"target_version", "customer", "project", "contact", "purpose", "model"}
+    ):
+        raise ValueError("请核对批量修改字段")
+    if any(
+        not isinstance(v, str) or not v.strip() or len(v) > FIELDS[k] for k, v in fields.items()
+    ):
+        raise ValueError("字段内容无效或过长")
+    fields = {k: v.strip() for k, v in fields.items()}
+    with LOCK:
+        by_id = {d["id"]: d for d in DEVICES if d["lifecycle"] == "在架"}
+        updates = []
+        for row in rows:
+            d = by_id.pop(row["id"], None)
+            if not d or d["revision"] != row["revision"]:
+                return False
+            if any(d[k] != v for k, v in fields.items()):
+                updates.append(record(d, fields, "批量修改档案", operator))
+        if updates:
+            commit(*updates)
+        return True
+
+
+def asset_label(device_id):
+    import segno
+    from urllib.parse import quote
+
+    with LOCK:
+        asset = next(d["asset_id"] for d in DEVICES if d["id"] == device_id)
+    value = lan_url + "#asset=" + quote(asset, safe="") if lan_url else asset
+    return dict(value=value, image=segno.make(value, micro=False, error="m").png_data_uri(scale=8))
+
+
 def describe(d, now):
     public = {k: v for k, v in d.items() if k != "history"}
     public["available"] = available(d, now)
@@ -1147,7 +1214,12 @@ def lan_snapshot():
                     "review",
                 )
             }
-            row.update(available=available(d, now, ports), issue=reason)
+            row.update(
+                available=available(d, now, ports),
+                issue=reason,
+                target_version=d["target_version"],
+                firmware=firmware_check(d, ports),
+            )
             devices.append(row)
         return dict(time=time.strftime("%H:%M:%S"), devices=devices, channels=channels)
 
@@ -1301,6 +1373,17 @@ class Handler(BaseHTTPRequestHandler):
             STOP.set()
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
+        if self.path == "/asset-label":
+            try:
+                length = int(self.headers["Content-Length"])
+                if not 0 < length < 1024:
+                    raise ValueError
+                self.reply(
+                    json.dumps(asset_label(json.loads(self.rfile.read(length))["id"])).encode()
+                )
+            except (ValueError, KeyError, StopIteration, TypeError):
+                self.send_error(400)
+            return
         if self.path == "/startup.dat":
             try:
                 length = int(self.headers["Content-Length"])
@@ -1386,6 +1469,7 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError, KeyError, StopIteration):
                 return self.send_error(400)
         actions = {
+            "/batch": batch_edit,
             "/save": save,
             "/life": transition,
             "/add": add_device,

@@ -42,12 +42,12 @@ dialog form{border:0;padding:0}
 </style>
 <header><nav><strong>ReceiverHub　设备资产库</strong><a href="/">← 实时看板</a></nav></header>
 <main>
-<div class="row"><h1>设备资产库</h1><div class="bar"><button id="exportBridge" title="同一站点内的所有转发电脑共用">生成站点网桥包</button><button id="exportExcel" disabled>导出 Excel</button><button id="allHistory">全部变更履历</button><button class="primary" id="add">＋ 添加设备 / 自动扫描</button></div></div><p id="lan"></p><p role="status" id="exportResult" hidden></p>
+<div class="row"><h1>设备资产库</h1><div class="bar"><button id="exportBridge" title="同一站点内的所有转发电脑共用">生成站点网桥包</button><button id="batch">批量编辑</button><button id="exportExcel" disabled>导出 Excel</button><button id="allHistory">全部变更履历</button><button class="primary" id="add">＋ 添加设备 / 自动扫描</button></div></div><p id="lan"></p><p role="status" id="exportResult" hidden></p>
 <div class="layout">
 <aside><select id="scope" aria-label="设备状态"><option value="">全部状态</option><option>在架</option><option>映射已移除</option><option>已下架</option><option>维修中</option><option>已报废</option></select><input type="search" placeholder="名称、SN、客户、项目或固件" id="search" aria-label="搜索档案"><div id="list"></div></aside>
 <form id="profile" hidden>
 <div class="row"><h2 id="title"></h2><small id="state"></small></div>
-<small id="asset"></small><div class="bar" id="actions"></div>
+<small id="asset"></small> <button type="button" id="labelBtn">资产二维码</button><div class="bar" id="actions"></div>
 <div id="strip" hidden></div>
 <div id="details"></div>
 <div class="fields">
@@ -57,6 +57,7 @@ dialog form{border:0;padding:0}
 <label>型号<input name="model" maxlength="100" placeholder="接收机型号"></label>
 <label>当前客户<input name="customer" list="customers" maxlength="100" placeholder="填写客户名称"></label>
 <datalist id="customers"></datalist>
+<label>目标固件版本<input name="target_version" maxlength="100" placeholder="填写完整版本号，留空不核对"></label>
 <label>当前固件版本<input name="version" maxlength="100" placeholder="版本号"></label>
 <label>测试项目<input name="project" maxlength="160"></label>
 <label>设备负责人<input name="contact" maxlength="100" placeholder="负责维护和协调的人员"></label>
@@ -68,6 +69,16 @@ dialog form{border:0;padding:0}
 <label style="align-self:center"><input type="checkbox" id="confirmed"> 已确认该固件对应的客户及项目</label></div>
 <div class="actions row"><span id="feedback" role="status"></span><div><button type="button" id="reload">重新载入</button> <button class="primary" id="commit">保存档案</button></div></div>
 </form></div></main>
+<dialog id="labelBox" style="width:min(390px,96vw);text-align:center">
+<h2 id="labelTitle"></h2><img id="labelImage" alt="资产二维码" style="max-width:100%;image-rendering:pixelated">
+<p id="labelHelp" style="overflow-wrap:anywhere"></p><div class="bar"><a id="labelDownload">下载 PNG</a><button onclick="$('labelBox').close()">关闭</button></div></dialog>
+<dialog id="batchBox" style="width:min(610px,96vw)"><h2>批量编辑在架设备</h2>
+<p>先在左侧搜索，再选择本次要更新的设备。提交前请核对字段和数量。</p>
+<button id="batchAll">选择全部匹配项</button> <small id="batchCount"></small>
+<div id="batchList" style="max-height:28vh;overflow:auto;margin:12px 0"></div>
+<label>修改字段<select id="batchField"><option value="project">测试项目</option><option value="customer">客户</option><option value="target_version">目标固件</option><option value="purpose">用途</option><option value="contact">负责人</option><option value="model">型号</option></select></label>
+<label>新内容<input id="batchValue" maxlength="4000"></label><label>操作人<input id="batchWho" maxlength="60"></label>
+<p id="batchMsg" role="status"></p><div class="bar"><button id="batchCancel">取消</button><button class="primary" id="batchSave">确认修改</button></div></dialog>
 <dialog id="life"><form id="change">
 <h2 id="heading"></h2><p id="info"></p>
 <div id="newHardware" hidden><label>新设备名称<input id="newName" placeholder="如 接收机 01" maxlength="40"></label><label>新设备 SN<input id="newSN" maxlength="48"></label></div>
@@ -108,6 +119,41 @@ async function api(path,body){
  if(!r.ok)throw Error(r.status===409?'档案已更新，请先重新载入。':(await r.json().catch(()=>({}))).error||'请求失败，请检查程序和配置文件')
  return r.json()
 }
+$('labelBtn').onclick=async()=>{
+ const d=record
+ try{
+  const label=await api('/asset-label',{id:d.id})
+  $('labelTitle').textContent=d.name+' · '+d.asset_id
+  $('labelImage').src=$('labelDownload').href=label.image
+  $('labelDownload').download=d.asset_id+'.png'
+  $('labelHelp').textContent=(data.lan_url?'用管理码登录后自动定位。':'局域网未开启，二维码仅包含资产编号。')+label.value
+  $('labelBox').showModal()
+ }catch(e){notify(e.message,true)}
+}
+let candidates=[]
+const picked=()=>Array.from($('batchList').querySelectorAll('input:checked')).map(x=>candidates[+x.value])
+function batchCount(){$('batchCount').textContent='已选 '+picked().length+' / '+candidates.length+' 台'}
+$('batch').onclick=()=>{
+ if(saving||!discard())return
+ const visible=new Set(Array.from($('list').querySelectorAll('button')).map(b=>b.dataset.asset))
+ candidates=data.devices.filter(d=>d.lifecycle==='在架'&&visible.has(d.id))
+ $('batchList').replaceChildren(...candidates.map((d,i)=>{
+  const l=text('label',''),c=document.createElement('input');c.type='checkbox';c.value=i;c.onchange=batchCount
+  l.append(c,document.createTextNode(' '+[d.name,d.sn,d.position,d.project].filter(Boolean).join(' · ')));return l
+ }))
+ $('batchValue').value='';$('batchMsg').textContent='';batchCount();$('batchBox').showModal()
+}
+$('batchAll').onclick=()=>{const all=picked().length!==candidates.length;for(const c of $('batchList').querySelectorAll('input'))c.checked=all;batchCount()}
+$('batchCancel').onclick=()=>$('batchBox').close()
+$('batchSave').onclick=async()=>{
+ const value=$('batchValue').value.trim(),operator=$('batchWho').value.trim(),devices=picked().map(({id,revision})=>({id,revision}))
+ if(!value||!operator||!devices.length){$('batchMsg').textContent='请选择设备、填写内容和姓名';return}
+ if(!confirm('确认将 '+devices.length+' 台设备的'+$('batchField').selectedOptions[0].text+'更新为 “'+value+'”？'))return
+ $('batchSave').disabled=true
+ try{await api('/batch',{fields:{[$('batchField').value]:value},devices,operator});$('batchBox').close();await load();notify('已完成批量更新')}
+ catch(e){$('batchMsg').textContent=e.message}
+ finally{$('batchSave').disabled=false}
+}
 function list(){
  $('list').replaceChildren()
  for(const d of data.devices){
@@ -115,6 +161,7 @@ function list(){
   if(scope&&![d.lifecycle,d.mapping_issue].includes(scope))continue
   if(![d.name,d.sn,d.asset_id,d.position,d.model,d.project,d.customer,d.version,d.contact,d.purpose,d.host,...d.former_customers].join(' ').toLowerCase().includes($('search').value.trim().toLowerCase()))continue
   const b=button(d.name,()=>{if(!saving&&discard())select(d)})
+  b.dataset.asset=d.id
   b.append(text('small',[d.mapping_issue||d.lifecycle,d.customer||'未分配',d.sn||'SN 待核对'].join(' · ')))
   if(d.id===record?.id)b.className='current'
   $('list').append(b)
@@ -272,7 +319,7 @@ $('change').onsubmit=async e=>{
  }catch(e){$('problem').textContent=e.message}finally{$('go').disabled=false}
 }
 
-const labels={name:'名称',customer:'客户',version:'固件',sn:'SN',project:'项目',position:'位置',owner:'使用人',lifecycle:'状态',reason:'原因',host:'主机',channels:'通道',purpose:'用途',note:'备注',contact:'负责人',wiring:'接线',limits:'限制',model:'型号',active:'监测',review:'待确认',mapping_issue:'映射'}
+const labels={target_version:"目标固件",name:'名称',customer:'客户',version:'固件',sn:'SN',project:'项目',position:'位置',owner:'使用人',lifecycle:'状态',reason:'原因',host:'主机',channels:'通道',purpose:'用途',note:'备注',contact:'负责人',wiring:'接线',limits:'限制',model:'型号',active:'监测',review:'待确认',mapping_issue:'映射'}
 function fmt(v){return Array.isArray(v)?v.map(x=>x.source+' / '+x.port+' / '+x.baud).join('，'):(v===true?'是':v===false?'否':v||'—')}
 function draw(){
  const box=$('timeline');box.replaceChildren()

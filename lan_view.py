@@ -55,7 +55,7 @@ label input,label textarea{display:block;margin-top:5px;font-weight:400}input[ty
 <script>
 const $=id=>document.getElementById(id)
 const el=(tag,content,cls='')=>{const e=document.createElement(tag);e.textContent=content;e.className=cls;return e}
-const spec={name:['设备名称',40],position:['机架 / 位置',40],model:['型号',100],sn:['登记 SN',48],customer:['当前客户',100],project:['测试项目',160],version:['当前固件版本',100],contact:['设备负责人',100],purpose:['详细用途',4000],wiring:['接线和信号源',1500],limits:['使用限制',1500],note:['看板备注',120]}
+const spec={name:['设备名称',40],position:['机架 / 位置',40],model:['型号',100],sn:['登记 SN',48],customer:['当前客户',100],project:['测试项目',160],version:['当前固件版本',100],target_version:['目标固件版本',100],contact:['设备负责人',100],purpose:['详细用途',4000],wiring:['接线和信号源',1500],limits:['使用限制',1500],note:['看板备注',120]}
 let key='',who='',busy=false,latest=null,edit=null,writing=false,generation=0
 function message(value,error=false){$('msg').textContent=value;$('msg').className=error?'error':''}
 function logout(){
@@ -82,7 +82,7 @@ const board=dashboard({
   const a=el('article','')
   a.append(el('h2',d.name),el('p',d.position+' · '+d.use),el('div',d.lines.join('\n'),'lines'))
   if(latest.manage){
-   a.append(el('p',[d.asset_id,d.sn,d.model,d.customer,d.project,d.version].filter(Boolean).join(' · ')))
+   a.append(el('p',[d.asset_id,d.sn,d.model,d.customer,d.project,d.version,d.target_version&&'目标 '+d.target_version,d.firmware].filter(Boolean).join(' · ')))
    a.append(el('small',[(d.owner?'登记人 · '+d.owner:'未登记'),d.connected?'有 TCP 客户端连接':''].filter(Boolean).join('　')))
    const bar=el('div','','actions')
    bar.append(button('编辑档案',()=>openAction(d,'profile')))
@@ -222,6 +222,8 @@ def filtered(data, manage=False, board=False, local=False):
                             "project",
                             "version",
                             "review",
+                            "target_version",
+                            "firmware",
                         )
                     }
                 )

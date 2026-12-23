@@ -54,6 +54,41 @@ START = re.compile(rb"\xaa\x44[\x12\x13]|\xd3[\x00-\x03]|[$#%][A-Za-z]")
 TEXT = re.compile(rb"[$#%]([A-Za-z][A-Za-z0-9_]{1,35})[,;][ -~]*\r?\n")
 
 
+def read_gga(sentence, now):
+    """Only a checksum-verified GGA can supply a current fix."""
+    body, sep, checksum = sentence.strip()[1:].partition(b"*")
+    if not sep or len(checksum) != 2:
+        return None
+    check = 0
+    for byte in body:
+        check ^= byte
+    try:
+        fields = body.decode("ascii").split(",")
+        if int(checksum, 16) != check or len(fields) < 14:
+            return None
+        mode = int(fields[6])
+        count = int(fields[7])
+        if not 0 <= count <= 99:
+            return None
+        fix = {
+            0: "未定位",
+            1: "单点",
+            2: "差分",
+            3: "PPS",
+            4: "RTK 固定",
+            5: "RTK 浮点",
+            6: "推算",
+            7: "手动",
+            8: "模拟",
+        }.get(mode, "其他")
+        age = float(fields[13]) if fields[13] else None
+        if age is not None and not 0 <= age <= 999999:
+            age = None
+        return now, dict(fix=fix, satellites=count, differential_age=age)
+    except (ValueError, IndexError):
+        return None
+
+
 class Traffic:
     def __init__(self):
         self.buffer = b""
@@ -61,6 +96,7 @@ class Traffic:
         self.buckets = deque()
         self.chunks = deque()
         self.retained = 0
+        self.gga = None
 
     def feed(self, data):
         now = time.monotonic()
@@ -123,6 +159,8 @@ class Traffic:
                     continue
                 end = pos + match.end()
                 name = match[1].decode("ascii")
+                if name.endswith("GGA") and buf[pos] == 36:
+                    self.gga = read_gga(buf[pos:end], now)
             if name == "校验失败":
                 end = pos + 1
             counts[name] += 1
@@ -144,6 +182,16 @@ class Traffic:
     def sample(self):
         self._expire(time.monotonic())
         return b"".join(chunk for _, chunk in self.chunks)
+
+    def quality(self, now):
+        fix = self.gga[1] if self.gga and now - self.gga[0] < 6 else None
+        valid = failures = 0
+        for stamp, counts, _ in self.buckets:
+            if now - stamp >= 15:
+                continue
+            failures += counts["校验失败"]
+            valid += sum(n for k, n in counts.items() if k.startswith(("标准 ", "短帧 ", "RTCM ")))
+        return dict(gga=fix, binary_valid=valid, binary_errors=failures)
 
     def rows(self):
         now = time.monotonic()

@@ -257,3 +257,4 @@ def export(target, devices, query):
             f"履历范围  {period}     ·     按管理电脑本地时间倒序排列     ·     每次操作一行",
             "#2B649B",
         )
+    ("target_version", "目标固件", 24),

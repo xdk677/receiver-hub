@@ -153,6 +153,14 @@ $('devices').addEventListener('click',event=>{
   redrawFrames()
   $('frames').showModal()
 })
+function qualityText(q){
+  if(!q)return ''
+  const vals=[],g=q.gga
+  if(g)vals.push(g.fix+' · '+g.satellites+' 颗卫星'+(g.differential_age===null?'':' · 差分龄期 '+g.differential_age+' s'))
+  const total=q.binary_valid+q.binary_errors
+  if(total)vals.push('二进制 / RTCM 校验通过 '+q.binary_valid+'/'+total+'（近 15 秒）')
+  return vals.join('　')||'暂无有效 GGA 或二进制校验指标'
+}
 function portHTML(c){
   const messages=(c.traffic||[]).map(r=>r.label||r.name).filter(name=>!['未识别','校验失败'].includes(name))
   const last=c.last===null?'未收到数据':c.last===0?'刚刚收到':'上次接收 '+c.last+' 秒前'
@@ -160,7 +168,7 @@ function portHTML(c){
   const clients=c.clients===null?'客户端未知':c.clients.length+' 个客户端 '+escapeText(c.clients.join('、'))
   return '<div class="port"><div class="row"><strong>'+source+'</strong>'+badge(c.state,good(c)?'ok':c.state==='已暂停'?'off':'')+'</div>'+
     '<div class="row"><small>TCP '+c.port+' · '+clients+'</small><span class="rate">'+rate(c.rates.at(-1))+'</span></div>'+
-    '<canvas id="chart'+c.id+'"></canvas><div class="row"><small>'+last+'</small><button class="inspect" data-channel="'+escapeText(c.id)+'">报文明细 · '+messages.length+' 种</button></div><div class="tags">'+escapeText(messages.join(' · '))+'</div></div>'
+    '<canvas id="chart'+c.id+'"></canvas><div class="row"><small>'+last+'</small><button class="inspect" data-channel="'+escapeText(c.id)+'">报文明细 · '+messages.length+' 种</button></div><div class="tags">'+escapeText(messages.join(' · '))+'</div><small>'+escapeText(qualityText(c.quality))+'</small></div>'
 }
 function useState(d,ports){
   const ips=ports.flatMap(c=>c.clients||[])
@@ -210,6 +218,8 @@ function renderDetail(data){
     card.querySelector('.life-actions').innerHTML=buttons.map(a=>'<a class="'+(['下架','更换设备'].includes(a)?'warn':'')+'" href="'+link(a)+'">'+(a==='下架'?'确认下架':a==='履历'?'履历 '+d.history_count:a)+'</a>').join('')
     const line=card.querySelector('.identity-line')
     line.textContent='客户　'+(d.customer||'未登记')+'　·　项目　'+(d.project||'未登记')
+    const fw=data.items.find(x=>x.id===d.id)
+    if(fw)line.textContent+='　目标 '+(fw.target_version||'未设')+' · '+fw.firmware
     const notice=card.querySelector('.notice')
     notice.hidden=!(mapping||mismatch||d.review)
     notice.textContent=mismatch?'实测 SN '+mismatch+' 与原档案不同，请核对后更换设备。':mapping?'请核对网桥配置，重新绑定或确认下架。历史记录将保留。':'固件已更新，请在档案中确认客户和项目。'
