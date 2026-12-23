@@ -950,8 +950,9 @@ def sample():
         heartbeat = previous = now
 
 
-def available(d, now):
-    channels = [c for c in CHANNELS if c.device is d]
+def available(d, now, channels=None):
+    if channels is None:
+        channels = [c for c in CHANNELS if c.device is d]
     if (
         now - heartbeat >= 6
         or d["lifecycle"] != "在架"
@@ -960,6 +961,7 @@ def available(d, now):
         or d["owner"]
         or not d["active"]
         or not channels
+        or len(channels) != len(d["channels"])
     ):
         return False
     if d["host"] != LOCAL and not fresh(d["host"], now):
@@ -1070,40 +1072,101 @@ def lan_profile(device_id, fields=None, revision=None, operator=None):
 
 
 def lan_snapshot():
+    """Internal board data. Always project through lan_view.filtered before sending."""
     with LOCK:
         now = time.monotonic()
-        return dict(
-            time=time.strftime("%H:%M:%S"),
-            devices=[
-                {
-                    **{
-                        k: d[k]
-                        for k in (
-                            "id",
-                            "revision",
-                            "name",
-                            "host",
-                            "position",
-                            "channels",
-                            "owner",
-                            "lifecycle",
-                        )
-                    },
-                    "available": available(d, now),
-                }
-                for d in DEVICES
-            ],
-            channels=[
+        by_device = collections.defaultdict(list)
+        channels = []
+        for c in CHANNELS:
+            by_device[id(c.device)].append(c)
+            current = now - heartbeat < 6 and (c.host == LOCAL or fresh(c.host, now))
+            channels.append(
                 dict(
                     id=c.id,
                     state=c.status(now),
-                    clients=c.clients
-                    if now - heartbeat < 6 and (c.host == LOCAL or fresh(c.host, now))
-                    else None,
+                    clients=c.clients if current else None,
+                    speed=c.history[-1],
+                    pending=c.pending,
+                    source=c.com,
                 )
-                for c in CHANNELS
-            ],
+            )
+        devices = []
+        for d in DEVICES:
+            if d["lifecycle"] != "在架":
+                continue
+            ports = by_device[id(d)]
+            reason = ""
+            if not d["active"]:
+                reason = "暂停监测"
+            elif now - heartbeat >= 6:
+                reason = "采样延迟"
+            elif d["host"] != LOCAL and not fresh(d["host"], now):
+                reason = "采集机失联"
+            elif d["detected_sn"] or any(
+                c.live_sn and d["sn"] and c.live_sn != d["sn"] for c in ports
+            ):
+                reason = "SN 待核对"
+            elif d["mapping_issue"]:
+                reason = d["mapping_issue"]
+            elif not ports or len(ports) != len(d["channels"]):
+                reason = "待核对映射"
+            elif any(c.pending for c in ports):
+                reason = "查询中"
+            else:
+                reason = next((c.status(now) for c in ports if c.status(now) != "有数据"), "")
+                if not reason and any(c.clients is None for c in ports):
+                    reason = "占用未知"
+            row = {
+                k: d.get(k, "")
+                for k in (
+                    "id",
+                    "revision",
+                    "name",
+                    "host",
+                    "position",
+                    "channels",
+                    "owner",
+                    "lifecycle",
+                    "asset_id",
+                    "sn",
+                    "model",
+                    "board",
+                    "customer",
+                    "project",
+                    "version",
+                    "review",
+                )
+            }
+            row.update(available=available(d, now, ports), issue=reason)
+            devices.append(row)
+        return dict(time=time.strftime("%H:%M:%S"), devices=devices, channels=channels)
+
+
+def overview(selected=""):
+    from lan_view import filtered
+
+    with LOCK:
+        raw = lan_snapshot()
+        board = filtered(raw, manage=True, board=True, local=True)
+        now = time.monotonic()
+        d = next((x for x in DEVICES if x["id"] == selected and x["lifecycle"] == "在架"), None)
+        board.update(
+            native=native,
+            analysis=ANALYZER.is_file(),
+            events=list(EVENTS),
+            agent=agent_status(now) if now - heartbeat < 6 else "采样延迟，暂不可分配",
+            devices=[
+                dict(
+                    {k: v for k, v in d.items() if k != "history"},
+                    available=available(d, now),
+                    history_count=len(d["history"]),
+                )
+            ]
+            if d
+            else [],
+            channels=[c.info(now) for c in CHANNELS if c.device is d] if d else [],
         )
+        return board
 
 
 def snapshot():
@@ -1147,8 +1210,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Host") != URL[7:]:
             return self.send_error(403)
         if self.path == "/":
-            page = (ROOT / "index.html").read_text(encoding="utf-8").replace("SESSION_TOKEN", TOKEN)
-            self.reply(page.encode(), "text/html")
+            from deployment import dashboard_page
+
+            page = dashboard_page((ROOT / "index.html").read_text(encoding="utf-8"))
+            self.reply(page.replace("SESSION_TOKEN", TOKEN).encode(), "text/html")
+        elif self.path.partition("?")[0] == "/overview":
+            from urllib.parse import parse_qs
+
+            selected = parse_qs(self.path.partition("?")[2]).get("device", [""])[0]
+            self.reply(json.dumps(overview(selected), ensure_ascii=False).encode())
         elif self.path == "/health":
             with LOCK:
                 result = json.dumps(health()).encode()

@@ -46,8 +46,8 @@ label input,label textarea{display:block;margin-top:5px;font-weight:400}input[ty
 <main>
 <form id="login"><h1>查看设备</h1><p>使用查看码或管理码进入，管理操作需填写姓名。</p>
 <input type="password" autocomplete="off" id="key" required aria-label="访问码" placeholder="输入访问码"><button class="primary">进入看板</button></form>
-<div class="row" id="top" hidden><div><h1>设备使用情况</h1><small id="summary"></small></div><div id="tools"><input type="search" id="search" placeholder="搜索名称、位置或端口" aria-label="搜索设备"><button id="free" aria-pressed="false">只看空闲</button></div></div>
-<p id="msg" role="status"></p><section id="grid"></section></main>
+<p id="msg" role="status"></p>
+<div id="top" hidden><!--DASHBOARD--></div></main>
 <dialog id="modal"><form id="operation"><h2 id="title"></h2><p id="info"></p>
 <label>操作人姓名<input id="operator" required maxlength="40" autocomplete="off" placeholder="请填写真实姓名"></label>
 <div id="fields"></div><label id="confirmBox" hidden><input type="checkbox" id="confirmed"> 已确认固件对应的客户及项目</label>
@@ -56,13 +56,13 @@ label input,label textarea{display:block;margin-top:5px;font-weight:400}input[ty
 const $=id=>document.getElementById(id)
 const el=(tag,content,cls='')=>{const e=document.createElement(tag);e.textContent=content;e.className=cls;return e}
 const spec={name:['设备名称',40],position:['机架 / 位置',40],model:['型号',100],sn:['登记 SN',48],customer:['当前客户',100],project:['测试项目',160],version:['当前固件版本',100],contact:['设备负责人',100],purpose:['详细用途',4000],wiring:['接线和信号源',1500],limits:['使用限制',1500],note:['看板备注',120]}
-let key='',who='',busy=false,onlyFree=false,latest=null,edit=null,writing=false,generation=0
+let key='',who='',busy=false,latest=null,edit=null,writing=false,generation=0
 function message(value,error=false){$('msg').textContent=value;$('msg').className=error?'error':''}
 function logout(){
- generation++;key='';who='';latest=null;edit=null;onlyFree=false
- $('operator').value='';$('search').value='';$('key').value='';$('role').textContent='';$('summary').textContent=''
- $('fields').replaceChildren();$('title').textContent=$('info').textContent=$('problem').textContent='';$('modal').close();$('grid').replaceChildren()
- $('login').hidden=false;$('top').hidden=$('exit').hidden=true;$('free').setAttribute('aria-pressed','false');$('free').className=''
+ generation++;key='';who='';latest=null;edit=null;board.clear()
+ $('operator').value='';$('key').value='';$('role').textContent=''
+ $('fields').replaceChildren();$('title').textContent=$('info').textContent=$('problem').textContent='';$('modal').close()
+ $('login').hidden=false;$('top').hidden=$('exit').hidden=true
  message('')
 }
 async function api(path,body){
@@ -77,17 +77,12 @@ async function api(path,body){
 function button(label,action,main=false){
  const b=el('button',label,main?'primary':'');b.onclick=action;return b
 }
-function render(){
- if(!latest)return
- const {items,time,manage}=latest
- $('summary').textContent='在架 '+items.length+' 台　·　空闲 '+items.filter(d=>d.use==='空闲').length+' 台　·　更新于 '+time
- $('role').textContent=manage?'管理模式':'只读模式'
- const q=$('search').value.toLowerCase().trim()
- const cards=items.filter(d=>(!onlyFree||d.use==='空闲')&&[d.name,d.position,d.owner,...d.lines].join(' ').toLowerCase().includes(q)).map(d=>{
-  const a=el('article',''),row=el('div','','row')
-  row.append(el('h2',d.name),el('span',d.use,'state '+(d.use==='空闲'?'free':d.use==='使用中'?'busy':'')))
-  a.append(row,el('p',d.position),el('div',d.lines.join('\n'),'lines'))
-  if(manage){
+const board=dashboard({
+ open(d,container){
+  const a=el('article','')
+  a.append(el('h2',d.name),el('p',d.position+' · '+d.use),el('div',d.lines.join('\n'),'lines'))
+  if(latest.manage){
+   a.append(el('p',[d.asset_id,d.sn,d.model,d.customer,d.project,d.version].filter(Boolean).join(' · ')))
    a.append(el('small',[(d.owner?'登记人 · '+d.owner:'未登记'),d.connected?'有 TCP 客户端连接':''].filter(Boolean).join('　')))
    const bar=el('div','','actions')
    bar.append(button('编辑档案',()=>openAction(d,'profile')))
@@ -95,17 +90,19 @@ function render(){
    else if(d.available)bar.append(button('登记占用',()=>openAction(d,'claim'),true))
    a.append(bar)
   }
-  return a
- })
- $('grid').replaceChildren(...cards)
- if(!cards.length)$('grid').append(el('p','没有符合条件的设备'))
+  container.replaceChildren(a)
+ }
+})
+function render(){
+ $('role').textContent=latest.manage?'管理模式':'只读模式'
+ board.update(latest)
 }
 async function refresh(){
  if(!key||busy||document.hidden||writing||$('modal').open)return
  const g=generation
  busy=true
  try{
-  const data=await api('/view')
+  const data=await api('/overview')
   if(g!==generation)return
   latest=data;$('login').hidden=true;$('key').value='';$('top').hidden=$('exit').hidden=false
   if($('msg').className==='error')message('')
@@ -113,7 +110,7 @@ async function refresh(){
  }catch(e){
   if(g!==generation)return
   if(!$('login').hidden||e.message.includes('访问码')){logout();message(e.message,true)}
-  else {latest=null;$('grid').replaceChildren();$('summary').textContent='';message('连接中断，正在重试',true)}
+  else {latest=null;board.clear();message('连接中断，正在重试',true)}
  }finally{busy=false}
 }
 async function openAction(d,kind){
@@ -161,8 +158,7 @@ $('operation').onsubmit=async e=>{
  finally{writing=false;$('submit').disabled=$('cancel').disabled=false;refresh()}
 }
 $('login').onsubmit=e=>{e.preventDefault();key=$('key').value.trim();refresh()}
-$('search').oninput=render
-$('free').onclick=()=>{onlyFree=!onlyFree;$('free').setAttribute('aria-pressed',String(onlyFree));$('free').className=onlyFree?'primary':'';render()}
+
 $('exit').onclick=logout
 $('cancel').onclick=()=>$('modal').close()
 $('modal').oncancel=e=>{if(writing)e.preventDefault()}
@@ -172,15 +168,16 @@ setInterval(refresh,3000)
 </script></html>"""
 
 
-def filtered(data, manage=False):
+def filtered(data, manage=False, board=False, local=False):
     items = []
     channels = {c["id"]: c for c in data["channels"]}
     for d in data["devices"]:
         if d["lifecycle"] != "在架":
             continue
-        rows = [channels[f"{d['host']}:{p['port']}"] for p in d["channels"]]
-        external = any(c.get("clients") for c in rows)
-        use = "使用中" if d["owner"] or external else "空闲" if d["available"] else "不可分配"
+        ids = [f"{d['host']}:{p['port']}" for p in d["channels"]]
+        rows = [channels.get(key, dict(id=key, state="待核对映射", clients=None)) for key in ids]
+        clients = [ip for c in rows for ip in (c.get("clients") or [])]
+        use = "使用中" if d["owner"] or clients else "空闲" if d["available"] else "不可分配"
         item = dict(
             name=d["name"],
             position=d["position"],
@@ -193,8 +190,51 @@ def filtered(data, manage=False):
                 revision=d["revision"],
                 owner=d["owner"],
                 available=d["available"],
-                connected=external,
+                connected=bool(clients),
             )
+        if board:
+            issue = d.get("issue", "")
+            if not rows:
+                issue = issue or "待核对映射"
+            if not manage and issue == "SN 待核对":
+                issue = "设备待核对"
+            unknown = issue in ("采集机失联", "采样延迟", "占用未知", "检查中")
+            state = (
+                "lost"
+                if unknown
+                else "bad"
+                if issue
+                else "busy"
+                if use == "使用中"
+                else ("free" if d["available"] else "bad")
+            )
+            item.update(issue=issue, state=state, host=d["host"])
+            if manage:
+                item.update(
+                    {
+                        k: d.get(k, "")
+                        for k in (
+                            "asset_id",
+                            "sn",
+                            "model",
+                            "board",
+                            "customer",
+                            "project",
+                            "version",
+                            "review",
+                        )
+                    }
+                )
+                item.update(
+                    connection_count=len(clients),
+                    unknown_clients=any(c["clients"] is None for c in rows),
+                )
+            if local:
+                item.update(
+                    sources=[c.get("source", "") for c in rows],
+                    clients=list(dict.fromkeys(clients)),
+                    speed=sum(c.get("speed", 0) for c in rows),
+                )
         items.append(item)
     return dict(time=data["time"], items=items, manage=manage)
 
@@ -253,7 +293,13 @@ def make_server(
             return None
 
         def reply(self, data, status=200, html=False):
-            body = PAGE.encode() if html else json.dumps(data, ensure_ascii=False).encode()
+            from deployment import dashboard_page
+
+            body = (
+                dashboard_page(PAGE).encode()
+                if html
+                else json.dumps(data, ensure_ascii=False).encode()
+            )
             self.send_response(status)
             self.send_header(
                 "Content-Type", ("text/html" if html else "application/json") + "; charset=utf-8"
@@ -276,8 +322,8 @@ def make_server(
             if self.path == "/":
                 return self.reply(None, html=True)
             role = self.role()
-            if self.path == "/view" and role:
-                return self.reply(filtered(snapshot(), role == "manage"))
+            if self.path in ("/view", "/overview") and role:
+                return self.reply(filtered(snapshot(), role == "manage", self.path == "/overview"))
             if role == "manage" and self.path.startswith("/profile?id="):
                 result = profile(unquote(self.path.split("=", 1)[1]))
                 if result is None:

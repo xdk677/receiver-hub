@@ -84,3 +84,9 @@ def ensure_key(path):
     except FileExistsError:
         if path.stat().st_size != 32:
             raise ValueError("pairing.key 长度异常，请从原配对备份恢复")
+
+
+def dashboard_page(template):
+    return template.replace(
+        "<!--DASHBOARD-->", (ROOT / "dashboard.html").read_text(encoding="utf-8")
+    )

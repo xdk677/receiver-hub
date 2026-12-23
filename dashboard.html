@@ -1,0 +1,273 @@
+<style>
+#side{box-sizing:border-box;padding:17px;margin:auto 0 auto auto;border:0;border-radius:12px 0 0 12px;width:min(540px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;background:#f2f6fa;color:#19324a}
+#side .sidebar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:14px}
+#side .sidebar button{background:white;color:#2254a6;padding:5px 10px}
+#side #devices{display:block;margin:0}
+#side article{width:100%;min-width:0}
+#side .endpoints{display:flex;flex-wrap:wrap;gap:5px;margin:14px 0}
+#side .endpoints button{font:13px Consolas,monospace}
+</style>
+<div id="dashboard"></div>
+<dialog id="side" aria-label="设备详情">
+<div class="sidebar"><b>设备详情</b><button id="locate">货架定位</button><button id="closeSide">关闭</button></div>
+<div id="devices"></div><div class="endpoints"></div><small id="copyResult" role="status"></small>
+</dialog>
+<template id="boardTemplate">
+<style>
+*{box-sizing:border-box}:host{display:block;margin:0;background:#f3f6fa;color:#192d46;font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums;--muted:#607289;--border:#dfe6ed;--blue:#245cdc}
+button,input,select{color:inherit;font:inherit}button,select{cursor:pointer}button{border:none;background:none;padding:0}button:hover{color:var(--blue)}:focus-visible{outline:3px solid #6aa1ff;outline-offset:2px}svg{flex:none;vertical-align:middle}b,h1,h2,h3{margin:0;font-weight:650}h1{font-size:25px;letter-spacing:1px}h2{font-size:19px}h3{font-size:15px}small,.small{font-size:12px;color:var(--muted)}.num{font-family:Consolas,monospace}.bar,header>div,.flex,.button,.state,.tabs,.tabs button,.search,.group{display:flex;align-items:center;gap:9px}.bar,header>div{justify-content:space-between}.wrap{max-width:1520px;margin:auto;padding:0 3.6%}
+header{background:#112641;color:#fff}header>div{min-height:62px}header .logo{font:bold 21px "Segoe UI",sans-serif;letter-spacing:-.6px}.mark{color:#6ce4d6}.divider{width:1px;height:18px;background:#43607c;margin:0 8px}header .caption{color:#c0ccdb;font-size:13px}header select{background:#203b59;border:1px solid #476079;color:white;height:32px}header .demo{color:#a0e9e1;border:1px solid #37605f;border-radius:20px;padding:4px 12px;font-size:12px;background:#163c4b}
+.top{padding:25px 0 18px}.top small{display:block;margin-top:4px;font-size:13px}.tabs{gap:3px;background:#e6ecf3;border:1px solid #dee5ee;padding:4px;border-radius:10px}.tabs button{padding:8px 16px;border-radius:7px;color:#52647b;font-weight:600}.tabs button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #1e3e631f;color:#1a53c8}
+.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-bottom:18px}.all{--ink:#214c9a;--tint:#e7efff}.free{--ink:#00765e;--tint:#ddf6ed}.busy{--ink:#265cce;--tint:#e6efff}.bad{--ink:#a94a14;--tint:#ffeddc}.lost{--ink:#61687f;--tint:#eaeef4}
+.stat,.panel,.rack,.issue{background:white;border-radius:13px;border:1px solid var(--border);box-shadow:0 2px 4px #25436104}.stat{position:relative;display:flex;align-items:center;gap:15px;padding:16px 18px;text-align:left;transition:border-color .15s}.stat:hover{border-color:#92a6bf}.stat[aria-pressed=true]{border-color:var(--blue);box-shadow:0 0 0 .5px var(--blue)}.disc{display:grid;place-items:center;background:var(--tint);color:var(--ink);width:41px;height:41px;border-radius:12px;flex-shrink:0}.stat b{font-size:27px;line-height:1.15;display:block;margin-top:3px}.stat small{color:#52637a;font-size:13px}.stat .percent{margin-left:auto;color:var(--ink);font-size:12px;align-self:flex-end}
+.panel{overflow:hidden}.tools{padding:16px 19px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}.search,select,.button{border:1px solid #d5dee8;height:37px;border-radius:7px;background:white;padding:0 11px;font-size:13px}.search{flex:1;max-width:420px;min-width:210px;color:#667a91}.search input{min-width:0;flex:1;border:0;outline:0;background:none;color:#192d46}.search:focus-within{border-color:var(--blue)}.search input::placeholder{color:#7b889b}kbd{font:12px Consolas;border:1px solid var(--border);border-radius:4px;padding:0 5px}.link{color:#215ac9;font-size:13px}.push{margin-left:auto}.button:hover:not(:disabled){border-color:#7197d6}.button:disabled{opacity:.42;cursor:default}.button.primary{background:var(--blue);color:white;border-color:var(--blue)}.button.primary:hover{background:#154abe}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:13px;white-space:nowrap}th{font-size:12px;color:#536780;background:#f6f8fb;font-weight:500;border-top:1px solid #e8edf3;height:38px}td,th{border-bottom:1px solid #e8edf3;padding:6px 12px}td:first-child,th:first-child{padding-left:21px}td:last-child{padding-right:20px;color:#8a9db3}td{height:56px}tr[data-item]{cursor:pointer}tr[data-item]:hover{background:#f6faff}.asset{font-size:14px;font-weight:650;letter-spacing:.2px}.model{font-size:11px;color:#53667e;border-radius:4px;background:#edf1f6;padding:2px 5px;margin-left:5px}td small{display:block;margin-top:1px}.state{gap:5px;font-size:12px;padding:4px 9px;border-radius:6px;font-weight:600;width:max-content;color:var(--ink);background:var(--tint)}.port{font-family:Consolas,monospace;letter-spacing:.3px}.arrow{width:22px}.pages{padding:14px 20px;flex-wrap:wrap;font-size:13px}.pages .button{padding:0 8px;height:30px}.note{padding:14px 0 24px;color:#62758b;font-size:12px;line-height:1.9}.empty{padding:50px 16px;text-align:center;color:var(--muted)}.empty button{display:block;margin:14px auto}
+.racks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;padding:0 18px 18px}.rack{overflow:hidden}.rack>.bar,.rack>.flex{padding:13px 14px}.shelves{background:#f3f6fa;padding:9px 10px}.shelf{display:grid;grid-template-columns:24px repeat(5,minmax(0,1fr));align-items:center;gap:5px;padding:8px 0;border-bottom:3px solid #d1dbe6}.slot{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;padding:8px 0;background:var(--tint);color:var(--ink);border-radius:7px;border:1px solid #324e6c15;font-size:12px}.slot:hover{border-color:var(--ink);color:var(--ink)}.slot b{font-size:14px}.slot span{font-size:11px}.slot.off{background:#e9eef3;color:#8494a9;border:1px dashed #bac7d6;min-height:58px}.slot.dim{background:#eef1f5;color:#8292a3;border-style:dashed}.rackfoot{font-size:12px;color:var(--muted)}.issues{padding:0 18px 18px;display:grid;gap:10px}.issue{padding:18px;display:flex;align-items:center;gap:14px}.issue p{color:var(--muted);margin:5px 0;font-size:13px}.issue button{margin-left:auto;flex-shrink:0}.tip{background:#eff5ff;color:#33558b;padding:12px 16px;border-radius:8px;font-size:13px}.issue small{word-break:break-all}
+
+@media(max-width:1160px){.wrap{padding:0 2%}.stats{gap:8px}.stat{padding:13px;gap:9px}.stat .percent{display:none}.racks{grid-template-columns:repeat(2,minmax(0,1fr))}td,th{padding-inline:8px}.model{display:none}.tools{gap:7px}}
+@media(max-width:970px){.wide,.caption,.divider{display:none}.tabs button{padding:8px}.stat .disc{display:none}.stat{text-align:center;justify-content:center}.tools .search{max-width:none;flex-basis:100%}.top{padding:18px 0 14px}.stats{margin-bottom:12px}.racks{padding:0 10px 10px;gap:9px}.wrap{padding:0 12px}}
+@media(max-width:740px){.top{align-items:stretch;flex-direction:column;gap:14px}.tabs button{justify-content:center;flex:1;font-size:13px;padding:7px 1px;gap:5px}.stats{gap:5px}.stat{padding:10px 0;border-radius:8px}.stat small{font-size:11px}.stat b{font-size:22px}.tools{padding:12px}.tools .group{width:100%;justify-content:space-between}.tools select{flex:1;min-width:0;padding:0 4px}.tools .link{padding:3px}.racks{grid-template-columns:1fr}header .logo{font-size:16px}header .demo{font-size:11px;padding:3px 6px}header select{padding:0 4px;font-size:12px}header .flex{gap:6px}.mark{width:23px}.issue{align-items:flex-start;flex-wrap:wrap;gap:6px}.issue>.disc{display:none}.issues{padding:0 10px 10px}.issue button{margin:8px 0 0}.tablewrap thead,.arrow,kbd{display:none}table,tbody{display:block}tr[data-item]{display:grid;grid-template-columns:1.15fr 1fr auto;gap:9px 4px;align-items:center;padding:14px;border-top:1px solid var(--border)}td,td:first-child{border:0;padding:0;height:auto;font-size:12px}td:nth-child(2){grid-row:1;grid-column:3;justify-self:end}td:nth-child(3){grid-row:1;grid-column:2}td:nth-child(4){grid-row:2;grid-column:1}td:nth-child(5){grid-row:2;grid-column:3;justify-self:end;text-align:right}td:nth-child(6){grid-row:2;grid-column:2}.pages{padding:12px;border-top:1px solid var(--border)}.state{padding:3px 6px}dialog>section{padding:18px}.top h1{font-size:22px}.tools .group small{max-width:55%}.foot{flex-wrap:wrap}.slot span{font-size:10px}}
+@media(max-width:740px){.tools{column-gap:6px;row-gap:10px}.tools select{flex:1 1 29%;min-width:84px}.tools .link{flex-basis:45%;text-align:left}.tools .push{margin-left:auto}.search input{font-size:13px}.search kbd{display:none}}
+
+[hidden]{display:none!important}.tools select{max-width:155px;text-overflow:ellipsis}
+.slot{min-width:0}.slot b,.slot span,td small,.asset{max-width:100%;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.slot b{font:600 12px "Microsoft YaHei",sans-serif;padding:0 3px}.slot span{font-size:11px}
+.slot.conflict{border:2px dashed #a94a14}
+td{max-width:180px;overflow:hidden;text-overflow:ellipsis}.asset{max-width:170px}.arrow{padding:0 20px 0 0}
+.racks{align-items:start}.shelf{grid-template-columns:26px repeat(var(--cols,5),minmax(0,1fr))}
+.plain{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:8px;gap:7px}
+.issue>div{min-width:0;overflow-wrap:anywhere}.tiny{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#reason{background:#eaf0fb;color:#234e96;padding:5px 10px;border-radius:6px;max-width:100%;overflow-wrap:anywhere}
+@media(max-width:1000px){.tools select{max-width:130px}td{max-width:125px}.tools .push{margin-left:0}}
+@media(max-width:740px){.tools select{min-width:80px;max-width:48%;flex:1 1 42%}td{max-width:100%;min-width:0}.tools .push{margin-left:auto}tr[data-item]{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr)}.asset{max-width:100%}.tools .link{flex-basis:auto}.tablewrap td:first-child{max-width:100%}.tools .search{min-width:0}}
+</style>
+<div class="bar top"><div><h1>设备总览</h1><small id="summary"></small></div><div id="tabs" class="tabs"></div></div>
+<div id="stats" class="stats"></div><div class="panel">
+<div class="tools" id="tools">
+<label class="search"><span id="lens"></span><input type="search" id="q" aria-label="搜索设备"><kbd>/</kbd></label>
+<select id="rack" aria-label="货架"></select><select id="fw" aria-label="固件版本"></select><select id="project" aria-label="项目"></select>
+<select id="scope" aria-label="筛选类别"></select>
+<button id="reason" hidden></button><button id="clear" class="link">重置</button><small class="push" id="found"></small></div>
+<div id="content"></div></div><div class="note" id="note"></div>
+</template>
+<script>
+function dashboard({local=false,open,close=()=>{}}){
+ const host=document.getElementById('dashboard'),root=host.attachShadow({mode:'open'})
+ root.append(document.getElementById('boardTemplate').content.cloneNode(true))
+ const $=id=>root.getElementById(id),byId=id=>document.getElementById(id)
+ const side=byId('side'),panel=byId('devices')
+ const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
+ const html=(el,v)=>{if(el._last!==v){el.innerHTML=v;el._last=v}}
+const icons={
+list:'M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11',
+rack:'M3 3h18v7H3zM3 14h18v7H3zM6 6.5h1m-1 11h1',
+event:'M18 10a6 6 0 0 0-12 0c0 6-3 5-3 8h18c0-3-3-2-3-8M10 21h4',
+search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
+all:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+free:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7 12l3 3 7-7',
+busy:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2',
+bad:'M10.5 4a1.7 1.7 0 0 1 3 0l8.3 14.4a1.7 1.7 0 0 1-1.5 2.6H3.7a1.7 1.7 0 0 1-1.5-2.6zM12 9v5m0 3v.2',
+lost:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.3C12 13 12 13 12 14m0 3v.2',
+next:'m9 6 6 6-6 6',prev:'m15 6-6 6 6 6',close:'m6 6 12 12M18 6 6 18',copy:'M9 9h12v12H9zM5 15H3V3h12v2'}
+function icon(k,s=17){return '<svg aria-hidden="true" width="'+s+'" height="'+s+'" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" viewBox="0 0 24 24"><path d="'+icons[k]+'"/></svg>'}
+const states={all:'在架总数',free:'可用',busy:'使用中',bad:'待处理',lost:'状态未知'},tabs={list:'设备列表',rack:'货架视图',event:'异常队列'}
+
+ let data=[],view='list',status='all',page=1,selected='',group='',manage=false,groups=[],focus='',ready=false
+ const per=15,person=d=>d.owner||'',endpoint=line=>line.split('　')[0]
+ const caption={rack:'全部货架',fw:'全部固件',project:'全部项目',scope:'更多条件'}
+ function options(key,values){
+  const target=$(key),old=target.value
+  html(target,'<option value="">'+caption[key]+'</option>'+values.map(v=>'<option value="'+esc(v)+'">'+esc(v)+'</option>').join(''))
+  if(old&&values.includes(old))target.value=old
+ }
+ function location(pos){
+  const m=/^([A-Za-z0-9]{1,8})[-－](\d{1,2})[-－](\d{1,2})$/.exec(pos.trim())
+  if(!m||!Number(m[2])||!Number(m[3]))return {rack:'未定位'}
+  const rack=m[1].toUpperCase(),floor=+m[2],slot=+m[3]
+  return {rack,floor,slot,place:rack+'-'+floor+'-'+slot}
+ }
+ function normalize(items){
+  const places=new Map()
+  const rows=items.map((d,i)=>{
+   const loc=location(d.position),key=d.id||JSON.stringify([d.name,d.position,d.lines.map(endpoint)])
+   if(loc.place)places.set(loc.place,(places.get(loc.place)||0)+1)
+   const hay=[d.asset_id,d.name,d.sn,d.position,d.model,d.board,d.customer,d.project,d.version,d.host,d.owner,d.issue,...d.lines,...(d.sources||[]),...(d.clients||[])].join(' ').toLowerCase()
+   return {...d,...loc,key,i,hay}
+  })
+  for(const d of rows){
+   d.conflict=places.get(d.place)>1
+   d.flags=[d.host==='127.0.0.1'?'本机':'远端']
+   if(d.use==='使用中')d.flags.push('已登记或有连接')
+   if(d.use==='不可分配')d.flags.push('不可分配')
+   if(d.unknown_clients)d.flags.push('占用未知')
+   if(d.lines.some(l=>!l.endsWith('　有数据')))d.flags.push('数据异常')
+   if(d.review||/核对|映射/.test(d.issue))d.flags.push('待核对')
+   if(d.issue==='映射已移除')d.flags.push('映射已移除')
+   if(d.connected&&!d.owner)d.flags.push('有连接未登记')
+   if(d.conflict)d.flags.push('货位重复')
+  }
+  return rows
+ }
+ const count=(rows,s)=>s==='all'?rows.length:rows.filter(d=>d.state===s).length
+ function match(rows){
+  const words=$('q').value.trim().toLowerCase().split(/\s+/)
+  return rows.filter(d=>(!focus||focus===d.key)&&(!group||d.groups.includes(group))&&
+    (status==='all'||status===d.state)&&(!$('rack').value||$('rack').value===d.rack)&&
+    (!$('fw').value||$('fw').value===d.version)&&(!$('project').value||$('project').value===d.project)&&
+    (!$('scope').value||d.flags.includes($('scope').value))&&words.every(w=>d.hay.includes(w)))
+ }
+ function reset(){for(const k of ['rack','fw','project','scope','q'])$(k).value=''
+  focus=group='';status='all';page=1
+ }
+ function events(){
+  if(!groups.length)return '<div class="empty">当前没有待处理事项</div>'
+  return '<div class="issues">'+groups.map(([title,items],i)=>{
+   const text=title.startsWith('采集机失联')?'先核对采集电脑、网桥心跳和网络。恢复前暂停分配，保留使用登记。':
+    title==='货位重复'?'请核对实物标签，在设备档案中分别填写准确货位。':
+    title==='有连接未登记'?'请核实实际使用人。连接数量不能直接代表使用人数。':
+    title==='客户 / 项目待确认'?'固件已变更，请在档案中核对当前客户和项目。':
+    title.includes('映射')||title.includes('核对')?'核对 SN 与网桥配置，确认后再改绑或下架。':
+    '请检查通道状态、接线、监听和预期输出，操作前先核实占用。'
+   return '<section class="issue bad"><span class="disc">'+icon('bad',22)+'</span><div><h3>'+esc(title)+' · '+items.length+' 台</h3><p>'+text+'</p><small>'+esc(items.slice(0,5).map(d=>d.name).join('　'))+(items.length>5?' 等':'')+'</small></div><button class="button" data-why="'+i+'">查看设备 '+icon('next',14)+'</button></section>'
+  }).join('')+'</div>'
+ }
+ function buildGroups(){
+  const map=new Map()
+  for(const d of data){
+   const why=d.issue==='采集机失联'?d.issue+' · '+d.host:d.issue
+   d.groups=[why,d.review&&'客户 / 项目待确认',d.conflict&&'货位重复',d.connected&&!d.owner&&'有连接未登记'].filter(Boolean)
+   for(const k of d.groups){if(!map.has(k))map.set(k,[]);map.get(k).push(d)}
+  }
+  groups=[...map]
+ }
+ function render(){
+  const rows=match(data)
+  html($('tabs'),Object.keys(tabs).map(k=>'<button data-view="'+k+'" aria-pressed="'+(view===k)+'">'+icon(k)+tabs[k]+(k==='event'&&groups.length?' '+groups.length:'')+'</button>').join(''))
+  html($('stats'),Object.keys(states).map(k=>{
+   const n=count(data,k)
+   return '<button class="stat '+k+'" data-state="'+k+'" aria-pressed="'+(view!=='event'&&status===k)+'"><span class="disc">'+icon(k,22)+'</span><span><small>'+states[k]+'</small><b>'+n+'</b></span>'+(k==='all'||!data.length?'':'<span class="percent">'+Number((n/data.length*100).toFixed(1))+'%</span>')+'</button>'
+  }).join(''))
+  $('tools').hidden=view==='event'
+  $('reason').hidden=!focus&&!group
+  $('reason').textContent=(focus?'已定位':group)+' ×'
+  $('found').textContent='匹配 '+rows.length+' / '+data.length+' 台'
+  $('note').textContent=view==='event'?'显示全部在架设备的问题，同一台可有多项提醒。采集机失联时仅合并该主机的通道告警。':view==='rack'?'货位格式 A-02-03 表示 A 架第 2 层第 3 位。仅显示已登记范围，虚线框标出重复位置，浅灰表示筛选外设备。':'每行一台接收机。顶部按主状态统计，异常和未知优先显示。使用登记和 TCP 连接独立判断。'
+  html($('content'),view==='event'?events():view==='rack'&&rows.length?racks(rows):table(rows))
+ }
+ function pill(d){return '<span class="state '+d.state+'">'+icon(d.state,14)+states[d.state]+'</span>'}
+ function table(rows){
+  if(!rows.length)return '<div class="empty">'+(data.length?'没有符合当前条件的设备<button class="button" data-reset>清空筛选</button>':'暂无在架设备'+(local?'，请先从上方添加设备或在资产库中重新绑定。':''))+'</div>'
+  const max=Math.ceil(rows.length/per);page=Math.min(page,max)
+  const cell=(a,b)=>'<td title="'+esc([a,b].filter(Boolean).join(' · '))+'">'+esc(a||'—')+'<small>'+esc(b)+'</small></td>'
+  return '<div class="tablewrap"><table><thead><tr><th>设备'+(manage?' / SN':'')+'</th><th>状态</th><th>货位 / 采集机</th><th>'+(manage?'项目 / 固件':'设备状态')+'</th><th>'+(manage?'登记 / TCP 连接':'占用')+'</th><th>通道 / 端口</th><th class="wide">监测</th><th></th></tr></thead><tbody>'+rows.slice((page-1)*per,page*per).map(d=>{
+   const n=d.lines.length,ok=d.lines.filter(l=>l.endsWith('　有数据')).length
+   const conn=d.unknown_clients?'连接未知':d.connection_count+' 条'+(d.clients?.length?' · '+d.clients.join('、'):'')
+   const note=d.issue||(d.conflict?'货位重复':d.review?'项目待确认':'')
+   return '<tr data-item="'+d.i+'"><td title="'+esc(d.name+' '+(d.asset_id||''))+'"><button class="asset">'+esc(d.name)+'</button><small class="num">'+esc(d.sn||d.asset_id||'')+'</small></td><td>'+pill(d)+'</td>'+
+    cell(d.position,d.host)+(manage?cell(d.project||d.customer,d.version):cell(note||'正常',ok+' 路有数据'))+
+    (manage?cell(person(d)||(d.connected?'未登记':''),conn):cell(d.use,''))+
+    cell(n+' 路',d.lines.map(l=>endpoint(l).split(':').pop()).join(' / '))+
+    '<td class="wide">'+esc(note||ok+'/'+n+' 有数据')+'<small>'+(local?(d.speed/1024).toFixed(1)+' KiB/s':esc(d.use))+'</small></td><td class="arrow">'+icon('next')+'</td></tr>'
+  }).join('')+'</tbody></table></div><div class="bar pages"><small>第 '+((page-1)*per+1)+'–'+Math.min(page*per,rows.length)+' 台，共 '+rows.length+' 台</small><div class="flex"><button class="button" aria-label="上一页" data-page="-1" '+(page===1?'disabled':'')+'>'+icon('prev')+'</button>'+page+' / '+max+'<button class="button" aria-label="下一页" data-page="1" '+(page===max?'disabled':'')+'>'+icon('next')+'</button></div></div>'
+ }
+ function racks(rows){
+  const hit=new Set(rows),all=new Map()
+  for(const d of data){if(!all.has(d.rack))all.set(d.rack,[]);all.get(d.rack).push(d)}
+  function tile(d){
+   const label=d.name+' · '+d.position+' · '+states[d.state]+(d.conflict?' · 货位重复':'')
+   return '<button class="slot '+d.state+(hit.has(d)?'':' dim')+(d.conflict?' conflict':'')+'" data-item="'+d.i+'" title="'+esc(label)+'" aria-label="'+esc(label)+'"><b>'+esc(d.name)+'</b><span>'+(d.slot?String(d.slot).padStart(2,'0')+' ':'')+states[d.state]+'</span></button>'
+  }
+  return '<div class="racks">'+[...all.keys()].sort().map((r,i)=>{
+   const items=all.get(r),matched=items.filter(d=>hit.has(d))
+   if(!matched.length)return ''
+   let body=''
+   if(r==='未定位')body='<div class="plain">'+items.map(tile).join('')+'</div>'
+   else{
+    const floors=[...new Set(items.map(d=>d.floor))].sort((a,b)=>b-a)
+    for(const f of floors){
+     const floor=items.filter(d=>d.floor===f),max=Math.max(...floor.map(d=>d.slot))
+     const segments=[...new Set(floor.map(d=>Math.floor((d.slot-1)/5)))].sort((a,b)=>a-b)
+     for(const seg of segments){
+      body+='<div class="shelf"><small>'+f+'层</small>'
+      for(let s=seg*5+1;s<=Math.min(max,seg*5+5);s++){
+       const at=floor.filter(d=>d.slot===s)
+       body+=at.length?'<div style="display:grid;min-width:0;gap:3px">'+at.map(tile).join('')+'</div>':'<div class="slot off" title="未登记">'+s+'</div>'
+      }
+      body+='</div>'
+     }
+    }
+    body='<div class="shelves">'+body+'</div>'
+   }
+   return '<section class="rack"><div class="bar"><h3>'+esc(r)+(r==='未定位'?'':' 架')+'</h3><button class="link" data-list="'+esc(r)+'">匹配 '+matched.length+' 台 ›</button></div>'+body+'<div class="bar rackfoot"><span>在架 '+items.length+'</span><span>可用 '+count(items,'free')+'　使用中 '+count(items,'busy')+'　需关注 '+(count(items,'lost')+count(items,'bad'))+'</span></div></section>'
+  }).join('')+'</div>'
+ }
+ function hide(){selected='';delete side.dataset.addresses;side.close();panel.replaceChildren();byId('copyResult').textContent='';side.querySelector('.endpoints').replaceChildren();close()}
+ function show(d){
+  if(!d)return hide()
+  const addresses=JSON.stringify(d.lines.map(endpoint))
+  const changed=selected!==d.key
+  const rebound=side.dataset.addresses!==addresses
+  side.dataset.addresses=addresses
+  selected=d.key
+  if(!side.open)side.showModal()
+  if(changed||rebound){
+   side.scrollTop=0;byId('copyResult').textContent=''
+   side.querySelector('.endpoints').replaceChildren(...d.lines.map(line=>{
+    const b=document.createElement('button'),addr=endpoint(line)
+    b.textContent='复制 '+addr
+    b.onclick=async()=>{
+     try{await navigator.clipboard.writeText(addr);byId('copyResult').textContent='已复制 '+addr}
+     catch{if(selected===d.key)window.prompt('请复制连接地址',addr)}
+    }
+    return b
+   }))
+  }
+  open(d,panel,changed)
+ }
+ function update(payload){
+  manage=payload.manage;ready=true;data=normalize(payload.items)
+  buildGroups()
+  const unique=k=>[...new Set(data.map(d=>d[k]).filter(Boolean))].sort()
+  options('rack',unique('rack'));options('fw',unique('version'));options('project',unique('project'))
+  options('scope',['本机','远端','已登记或有连接','不可分配','数据异常','映射已移除','待核对','货位重复',...(manage?['占用未知','有连接未登记']:[])])
+  $('fw').hidden=$('project').hidden=!manage
+  $('q').placeholder=manage?'搜索设备、SN、客户、固件、人员或端口':'搜索设备、位置、采集机或端口'
+  const ports=data.flatMap(d=>d.lines)
+  const speed=data.reduce((n,d)=>n+(d.speed||0),0)
+  $('summary').textContent=unique('rack').filter(k=>k!=='未定位').length+' 个货架 · '+unique('host').length+' 台主机 · '+data.filter(d=>d.lines.some(l=>l.endsWith('　有数据'))).length+' 台有数据 · '+ports.filter(l=>l.endsWith('　有数据')).length+'/'+ports.length+' 路有数据'+(local?' · '+(speed/1024).toFixed(1)+' KiB/s':'')+' · '+payload.time
+  render()
+  if(selected)show(data.find(d=>d.key===selected))
+ }
+ $('lens').innerHTML=icon('search')
+ byId('closeSide').onclick=hide
+ side.oncancel=e=>{e.preventDefault();hide()}
+ byId('locate').onclick=()=>{reset();focus=selected;hide();view='rack';render()}
+ root.addEventListener('click',e=>{
+  const t=e.target.closest('button,tr[data-item]');if(!t)return
+  const a=t.dataset
+  if(a.view){view=a.view;page=1}
+  else if(a.state){if(view==='event'){reset();view='list'}focus=group='';status=a.state;page=1}
+  else if(a.page)page+=Number(a.page)
+  else if(a.list){$('rack').value=a.list;view='list';page=1}
+  else if(a.why){reset();group=groups[Number(a.why)][0];view='list'}
+  else if('reset' in a||t.id==='clear')reset()
+  else if(t.id==='reason'){focus=group='';page=1}
+  else if(t.closest('[data-item]'))return show(data[Number(t.closest('[data-item]').dataset.item)])
+  else return
+  render()
+ })
+ for(const k of ['q','fw','project','rack','scope'])$(k).oninput=()=>{page=1;focus='';render()}
+ document.addEventListener('keydown',e=>{
+  if(ready&&e.key==='/'&&!document.querySelector('dialog[open]')&&root.activeElement!==$('q')){
+   e.preventDefault();if(view==='event'){view='list';render()}$('q').focus()
+  }
+ })
+ return {update,clear(){ready=false;data=[];groups=[];hide();reset();view='list'
+  for(const k of ['rack','fw','project','scope'])options(k,[])
+  $('summary').textContent='';render()
+ }}
+}
+</script>
+    if(!local&&addr.startsWith('127.0.0.1:')){
+     b.textContent='本机端口 '+addr.split(':')[1]+' · 跨机请使用网桥电脑的局域网地址';b.disabled=true;return b
+    }
