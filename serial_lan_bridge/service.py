@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .startup import FirstBurst
+
 import select
 import socket
 import threading
@@ -64,6 +66,7 @@ class BridgeTiming:
     """Timing knobs; the defaults favor low latency and quiet idle probing."""
 
     socket_poll: float = 0.01
+    startup_grace: float = 3.0
     reconnect_delay: float = 0.8
     serial_retry_max: float = 30.0
     query_timeout: float = 0.8
@@ -125,6 +128,7 @@ class DeviceBridge:
         profile.validate()
         self.profile = profile
         self.on_payload = None
+        self.startup = FirstBurst()
         self._serial_factory = serial_factory or _open_pyserial
         self._on_state = on_state
         self._on_log = on_log
@@ -215,6 +219,7 @@ class DeviceBridge:
             return self._queries.pop(0) if self._queries else ""
 
     def _run(self) -> None:
+        self.startup = FirstBurst()
         self._started_at = time.monotonic()
         self._last_valid_at = 0.0
         self._next_scan_at = 0.0
@@ -241,9 +246,18 @@ class DeviceBridge:
                     self._serial is not None
                     and self.profile.auto_query
                     and not self._startup_query_done
+                    and time.monotonic() >= self._probe_after
+                    and not self._clients
+                    and not self._serial_outbound
                 ):
-                    # This runs before any client is accepted. Bytes that arrive
-                    # on new connections wait in the kernel TCP backlog.
+                    try:
+                        if self._serial.in_waiting:
+                            self._serve_once()
+                            continue
+                    except Exception as exc:
+                        self._serial_failed(exc)
+                        continue
+                    # Only a quiet startup may enter the management protocol.
                     self._run_query("all")
                     self._startup_query_done = True
                     if self._stop_event.is_set():
@@ -348,6 +362,7 @@ class DeviceBridge:
             self._serial = self._serial_factory(self.profile.serial_port, self._current_baud)
             self._evidence_tail = b""
             self._startup_query_done = False
+            self._probe_after = time.monotonic() + self._timing.startup_grace
             self._serial_retry_delay = self._timing.reconnect_delay
             self._serial_open_attempts = 0
             self._scan_backoff = self._timing.baud_scan_interval
@@ -467,6 +482,7 @@ class DeviceBridge:
         if not data:
             self._remove_client(client)
             return
+        self._startup_query_done = True
         self._last_tcp_payload_at = time.monotonic()
         if self._serial is None:
             return
@@ -524,6 +540,8 @@ class DeviceBridge:
         self._add_counter(serial_to_tcp_bytes=len(data))
 
     def _broadcast(self, data: bytes) -> None:
+        self._startup_query_done = True
+        self.startup.add(data)
         if self.on_payload:
             self.on_payload(self.profile.tcp_port, data)
         if not data or not self._clients:
@@ -583,6 +601,7 @@ class DeviceBridge:
         self._update("serial_error", f"串口已断开，准备重连: {error}", notify=True)
 
     def _close_serial(self) -> None:
+        self.startup.seal()
         serial_port, self._serial = self._serial, None
         if serial_port is None:
             return

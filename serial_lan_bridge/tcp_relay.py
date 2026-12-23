@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass, replace
 
 from .identity import read_identity
+from .startup import FirstBurst
 from .models import DEVICE_KIND_TCP, DeviceProfile
 from .service import BridgeSnapshot, LogCallback, StateCallback
 
@@ -16,6 +17,7 @@ from .service import BridgeSnapshot, LogCallback, StateCallback
 @dataclass(frozen=True)
 class TcpRelayTiming:
     socket_poll: float = 0.01
+    startup_grace: float = 3.0
     listener_retry_delay: float = 3.0
     connect_timeout: float = 0.8
     upstream_retry_initial: float = 1.0
@@ -48,6 +50,8 @@ class TcpRelayBridge:
             raise ValueError("TcpRelayBridge 只能用于网口设备")
         self.profile = profile
         self.on_payload = None
+        self.startup = FirstBurst()
+        self._probe_after = None
         self._on_state = on_state
         self._on_log = on_log
         self._timing = timing or TcpRelayTiming()
@@ -88,6 +92,7 @@ class TcpRelayBridge:
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
             raise RuntimeError("网桥已经启动")
+        self.startup = FirstBurst()
         self._stop_event.clear()
         self._thread = threading.Thread(
             target=self._run,
@@ -149,8 +154,15 @@ class TcpRelayBridge:
             while not self._stop_event.is_set():
                 if self._upstream is None and time.monotonic() >= self._next_upstream_attempt:
                     self._connect_upstream()
-                self._query_when_idle()
                 self._serve_once()
+                if self._probe_after is not None and self._upstream:
+                    if self._clients or self._pending_query:
+                        self._probe_after = None
+                    elif time.monotonic() >= self._probe_after:
+                        self._probe_after = None
+                        if not select.select([self._upstream], [], [], 0)[0]:
+                            self.request_query()
+                self._query_when_idle()
         except BaseException as error:
             self._log("ERROR", f"网口转接异常终止: {error}")
             self._update("error", f"内部错误: {error}", notify=True)
@@ -220,8 +232,9 @@ class TcpRelayBridge:
             upstream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             self._upstream = upstream
             self._set_snapshot(version=None, batch_num=None, board_hw_type=None, factory_type=None)
-            if self.profile.auto_query:
-                self.request_query()
+            self._probe_after = (
+                time.monotonic() + self._timing.startup_grace if self.profile.auto_query else None
+            )
             recovered = self._upstream_was_connected
             self._upstream_was_connected = True
             self._upstream_retry_delay = self._timing.upstream_retry_initial
@@ -360,6 +373,8 @@ class TcpRelayBridge:
         self._add_counter(tcp_to_serial_bytes=len(data))
 
     def _broadcast(self, data: bytes) -> None:
+        self._probe_after = None
+        self.startup.add(data)
         if self.on_payload:
             self.on_payload(self.profile.tcp_port, data)
         for connection in tuple(self._clients.values()):
@@ -455,6 +470,7 @@ class TcpRelayBridge:
         return f"{self.profile.remote_host}:{self.profile.remote_port}"
 
     def _close_upstream(self) -> None:
+        self.startup.seal()
         upstream, self._upstream = self._upstream, None
         if upstream is not None:
             try:

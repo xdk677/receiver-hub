@@ -31,6 +31,7 @@ from occupancy import (
 )
 from serial_lan_bridge.config import default_config_path
 from serial_lan_bridge.identity import read_identity
+from serial_lan_bridge.startup import FirstBurst
 from traffic import ANALYZER, NAMES, PACKAGE, Traffic
 
 CONFIG = default_config_path()
@@ -396,6 +397,7 @@ class Channel:
         self.history = collections.deque([0] * 60, maxlen=60)
         self.total = self.previous = 0
         self.traffic = Traffic()
+        self.startup = FirstBurst()
         self.last = self.connected = 0
         self.generation = 0
 
@@ -462,6 +464,7 @@ class Channel:
             rates=list(self.history),
             last=round(now - self.last) if self.last else None,
             traffic=self.traffic.rows(),
+            startup_size=self.startup.size(),
         )
 
     def perform_query(self, stream):
@@ -492,7 +495,7 @@ class Channel:
             event(self.device["name"] + " · " + self.query_note)
 
     def run(self):
-        delay = 2
+        delay = 0.15
         while not STOP.is_set() and not self.retired:
             with LOCK:
                 enabled = self.allowed and self.device["active"]
@@ -503,6 +506,10 @@ class Channel:
             try:
                 with socket.create_connection((self.host, self.port), 2) as stream:
                     stream.settimeout(0.5)
+                    try:
+                        stream.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 512 * 1024)
+                    except OSError:
+                        pass
                     with LOCK:
                         self.connected = time.monotonic()
                         self.monitor = stream.getsockname()
@@ -524,20 +531,22 @@ class Channel:
                         with LOCK:
                             if generation != self.generation:
                                 break
-                            delay = 2
+                            delay = 0.15
                             self.last = time.monotonic()
                             self.total += len(data)
+                            self.startup.add(data)
                             self.traffic.feed(data)
             except OSError:
                 pass
             finally:
                 with LOCK:
+                    self.startup.seal()
                     self.connected = 0
                     self.live_version = self.live_sn = None
                     self.query_note = "连接中断" if self.pending else ""
                     self.pending = False
             STOP.wait(delay)
-            delay = min(20, delay * 2)
+            delay = min(5, delay * 2)
 
 
 CHANNELS = [
@@ -1023,6 +1032,7 @@ def native_payload(port, data):
     with LOCK:
         for ch in CHANNELS:
             if ch.host == LOCAL and ch.port == port and ch.allowed and ch.device["active"]:
+                ch.startup.add(data)
                 ch.traffic.feed(data)
 
 
@@ -1291,6 +1301,21 @@ class Handler(BaseHTTPRequestHandler):
             STOP.set()
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
+        if self.path == "/startup.dat":
+            try:
+                length = int(self.headers["Content-Length"])
+                if not 0 < length <= 512:
+                    raise ValueError
+                channel_id = json.loads(self.rfile.read(length))["id"]
+                with LOCK:
+                    ch = next(c for c in CHANNELS if c.id == channel_id and c.device["active"])
+                    raw = ch.startup.sample()
+                if not raw:
+                    return self.send_error(409)
+                self.reply(raw, "application/octet-stream")
+            except (ValueError, KeyError, StopIteration, TypeError):
+                self.send_error(400)
+            return
         if self.path == "/analyze":
             try:
                 length = int(self.headers["Content-Length"])
@@ -1463,7 +1488,7 @@ def main():
     for task in tasks:
         threading.Thread(target=guarded, args=(task,), daemon=True).start()
     if not SITE.get("quiet_start"):
-        webbrowser.open(URL)
+        threading.Thread(target=webbrowser.open, args=(URL,), daemon=True).start()
     try:
         if native:
             from serial_lan_bridge import app

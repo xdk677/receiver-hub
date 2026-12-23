@@ -456,7 +456,7 @@ class MainWindow(QMainWindow):
         self.poll_timer.timeout.connect(self._refresh_dynamic_values)
         self.poll_timer.start(500)
         if autostart:
-            QTimer.singleShot(250, self._start_enabled_profiles)
+            QTimer.singleShot(0, self._start_enabled_profiles)
         self._append_log(
             "INFO",
             f"配置文件: {self.store.path}；透传模式不修改、不封装任何字节",
@@ -496,6 +496,9 @@ class MainWindow(QMainWindow):
         stop_all_action = QAction("全部停止", self)
         stop_all_action.triggered.connect(self._stop_all)
         device_menu.addAction(stop_all_action)
+        export = QAction("导出选中通道的启动原始数据", self)
+        export.triggered.connect(self._export_startup)
+        device_menu.addAction(export)
         if self.hub_update is not None:
             import webbrowser
 
@@ -1062,6 +1065,27 @@ class MainWindow(QMainWindow):
         self.live_snapshots[device_id] = bridge.snapshot()
         self._update_controls()
         self._update_summary()
+
+    def _export_startup(self) -> None:
+        from PyQt5.QtWidgets import QFileDialog
+
+        profile = self._selected_profile()
+        bridge = self.bridges.get(profile.id) if profile else None
+        raw = bridge.startup.sample() if bridge else b""
+        if not raw:
+            QMessageBox.information(self, "启动数据", "请选中已运行并收到数据的通道。")
+            return
+        target, _ = QFileDialog.getSaveFileName(
+            self,
+            "启动原始数据 · 从首字节起最多 15 秒或 2 MiB",
+            f"startup-{profile.tcp_port}.dat",
+            "原始数据 (*.dat)",
+        )
+        if target:
+            try:
+                Path(target).write_bytes(raw)
+            except OSError as error:
+                QMessageBox.critical(self, "保存失败", str(error))
 
     def _start_selected(self) -> None:
         profile = self._selected_profile()

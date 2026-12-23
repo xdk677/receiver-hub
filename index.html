@@ -94,7 +94,7 @@ article{align-self:start}.life-actions{display:flex;gap:7px;flex-wrap:wrap;margi
 </main>
 <dialog id="frames"><div class="row"><h2 id="stream"></h2><button onclick="$('frames').close()">关闭</button></div>
 <p>近 15 秒 · 按字节数排序 · 二进制数字为消息 ID</p>
-<table><thead><tr><th>报文</th><th>帧数</th><th>Hz</th><th>接收速率</th><th>流量占比</th></tr></thead><tbody id="counts"></tbody></table><div style="margin:16px 0 8px" class="row"><button id="capture" class="save">分析最近数据</button><small>保存最近 15 秒原始 DAT，每通道最多 8 MiB</small></div><small id="result" style="overflow-wrap:anywhere"></small></dialog>
+<table><thead><tr><th>报文</th><th>帧数</th><th>Hz</th><th>接收速率</th><th>流量占比</th></tr></thead><tbody id="counts"></tbody></table><div style="margin:16px 0 8px" class="row"><button id="capture" class="save">分析最近数据</button><small>保存最近 15 秒原始 DAT，每通道最多 2 MiB</small></div><button id="firstBurst">导出启动 DAT</button><small> 首次接收起最多 15 秒或 2 MiB，独立保留至通道退出</small><br><small id="result" style="overflow-wrap:anywhere"></small></dialog>
 <dialog id="edit"><form id="form">
 <h2>设备与使用登记</h2><p id="endpoint"></p>
 <label>使用人<input id="owner" maxlength="40" placeholder="填写姓名登记，清空即释放登记"></label>
@@ -141,6 +141,8 @@ let selectedChannel
 function redrawFrames(){
   const c=current.channels.find(row=>row.id===selectedChannel)
   if(!c)return
+  $('firstBurst').disabled=!c.startup_size
+  $('firstBurst').textContent='导出启动 DAT · '+(c.startup_size||0)+' B'
   $('stream').textContent=c.com+' · TCP '+c.port
   $('counts').innerHTML=(c.traffic||[]).map(r=>'<tr><td>'+escapeText(r.label?r.label+' · '+r.name:r.name)+'</td><td>'+r.count+'</td><td>'+r.hz+'</td><td>'+rate(r.speed)+'</td><td>'+r.percent+'%</td></tr>').join('')||'<tr><td colspan="5">等待报文</td></tr>'
 }
@@ -266,6 +268,16 @@ async function post(path,data){
   return res.json()
 }
 $('analyze').onclick=()=>post('/analyze',{}).catch(()=>alert('无法打开 KB-00115，请检查数据分析应用包目录。'))
+$('firstBurst').onclick=async()=>{
+  const id=selectedChannel
+  try{
+    const r=await fetch('/startup.dat',{method:'POST',headers:{'X-Session':'SESSION_TOKEN','Content-Type':'application/json'},body:JSON.stringify({id})})
+    if(!r.ok)throw Error()
+    const a=document.createElement('a')
+    a.href=URL.createObjectURL(await r.blob());a.download='startup-'+id.replace(':','-')+'.dat';a.click()
+    setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+  }catch{$('result').textContent='暂时没有启动数据，或通道已变化。'}
+}
 $('capture').onclick=async()=>{
   const id=selectedChannel
   $('capture').disabled=true

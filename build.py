@@ -9,7 +9,7 @@ import argparse
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
 DIST = ROOT / "dist"
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 APPS = {
     "ReceiverHub": ("launcher.py", True),
     "SerialLanBridge-Hub": ("bridge_entry.py", True),

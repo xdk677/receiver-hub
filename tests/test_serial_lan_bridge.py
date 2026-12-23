@@ -513,7 +513,7 @@ def test_query_discovers_baud_and_parses_version_and_board_info() -> None:
     bridge = DeviceBridge(
         profile,
         serial_factory=lambda _port, _baud: serial_port,
-        timing=BridgeTiming(query_timeout=0.08, baud_scan_idle=60),
+        timing=BridgeTiming(query_timeout=0.08, baud_scan_idle=60, startup_grace=0),
     )
     bridge.start()
     try:
@@ -541,7 +541,7 @@ def test_manual_query_waits_until_stream_clients_disconnect() -> None:
     bridge = DeviceBridge(
         profile,
         serial_factory=lambda _port, _baud: serial_port,
-        timing=BridgeTiming(query_timeout=0.08, baud_scan_idle=60),
+        timing=BridgeTiming(query_timeout=0.08, baud_scan_idle=60, startup_grace=0),
     )
     bridge.start()
     try:
@@ -572,7 +572,7 @@ def test_fragmented_query_response_tail_never_leaks_to_new_client() -> None:
     bridge = DeviceBridge(
         profile,
         serial_factory=lambda _port, _baud: serial_port,
-        timing=BridgeTiming(query_timeout=0.08, baud_scan_idle=60),
+        timing=BridgeTiming(query_timeout=0.08, baud_scan_idle=60, startup_grace=0),
     )
     bridge.start()
     client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -895,3 +895,62 @@ def test_tcp_relay_profile_requires_upstream_endpoint() -> None:
     )
     with pytest.raises(ValueError, match="上游网口地址不能为空"):
         profile.validate()
+
+
+@pytest.mark.parametrize("tcp", [False, True])
+def test_boot_burst_before_monitor_is_saved_without_replay(tcp):
+    payload = b"".join(i.to_bytes(4, "little") + b"\x00\xff" for i in range(50000))
+    if tcp:
+        origin = EchoTcpServer()
+        profile = make_profile(
+            kind=DEVICE_KIND_TCP,
+            serial_port="",
+            baudrate=0,
+            remote_host="127.0.0.1",
+            remote_port=origin.port,
+            auto_baud=False,
+            auto_query=True,
+        )
+        bridge = TcpRelayBridge(profile, timing=TcpRelayTiming(startup_grace=0.2))
+        push = origin.broadcast
+    else:
+        profile = make_profile(auto_baud=False, auto_query=True)
+        port = QueueSerial(profile.baudrate)
+        port.push(payload)
+        bridge = DeviceBridge(
+            profile, serial_factory=lambda *args: port, timing=BridgeTiming(startup_grace=0.2)
+        )
+        push = port.push
+    bridge.start()
+    try:
+        if tcp:
+            wait_for(lambda: origin.accepted == 1)
+            push(payload)
+        wait_for(lambda: bridge.startup.size() >= len(payload))
+        time.sleep(0.25)
+        assert bridge.startup.sample() == payload
+        if not tcp:
+            assert not port.writes
+        with socket.create_connection((profile.bind_host, profile.tcp_port), timeout=2) as client:
+            wait_for(lambda: bridge.snapshot().client_count == 1)
+            push(b"live")
+            assert recv_exact(client, 4) == b"live"
+            assert bridge.startup.sample() == payload + b"live"
+    finally:
+        bridge.stop()
+        if tcp:
+            origin.stop()
+
+
+def test_startup_size_and_session_boundary():
+    from serial_lan_bridge.startup import FirstBurst
+
+    first = FirstBurst(limit=4)
+    first.add(b"AB")
+    first.add(b"CDEF")
+    assert first.sample() == b"ABCD"
+    other = FirstBurst()
+    other.add(b"old")
+    other.seal()
+    other.add(b"new")
+    assert other.sample() == b"old"
