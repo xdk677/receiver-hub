@@ -15,6 +15,7 @@ import secrets
 import socket
 import subprocess
 import threading
+import tempfile
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler
@@ -38,6 +39,7 @@ ADDRESS = ("127.0.0.1", SITE["web_port"])
 URL = "http://%s:%d" % ADDRESS
 TOKEN = secrets.token_hex(24)
 LOCK = threading.RLock()
+EXPORT_LOCK = threading.Lock()
 EVENTS = collections.deque(maxlen=100)
 STOP = threading.Event()
 LOCAL = "127.0.0.1"
@@ -1169,9 +1171,51 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def export_ledger(self):
+        from ledger_export import export
+
+        if not EXPORT_LOCK.acquire(blocking=False):
+            return self.send_error(409)
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+            if not 0 < size <= 4096:
+                return self.send_error(400)
+            options = json.loads(self.rfile.read(size))
+            with LOCK:
+                # commit replaces channels and history lists instead of editing them in place.
+                devices = [d.copy() for d in DEVICES]
+            with tempfile.TemporaryFile() as output:
+                export(output, devices, options)
+                length = output.tell()
+                output.seek(0)
+                self.send_response(200)
+                self.send_header(
+                    "Content-Type",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+                self.send_header(
+                    "Content-Disposition",
+                    time.strftime('attachment; filename="ReceiverHub-%Y%m%d-%H%M%S.xlsx"'),
+                )
+                self.send_header("Content-Length", str(length))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                shutil.copyfileobj(output, self.wfile, 128 * 1024)
+        except (ValueError, TypeError, RecursionError):
+            self.send_error(400)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception:
+            logging.exception("Ledger export failed")
+            self.send_error(500)
+        finally:
+            EXPORT_LOCK.release()
+
     def do_POST(self):
         if self.headers.get("X-Session") != TOKEN or self.headers.get("Host") != URL[7:]:
             return self.send_error(403)
+        if self.path == "/export.xlsx":
+            return self.export_ledger()
         if self.path == "/stop" and not native:
             self.reply(b"{}")
             STOP.set()

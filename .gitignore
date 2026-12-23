@@ -24,5 +24,6 @@ logs/
 *.dat
 *.mat
 *.zip
+*.xlsx
 
 settings.bak*

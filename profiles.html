@@ -38,10 +38,11 @@ dialog form{border:0;padding:0}
 @media(max-width:650px){.channel{grid-template-columns:1fr 1fr}dialog{padding:14px}.bar button{font-size:13px}}
 #joinGuide,#exportResult{background:#edf8f4;color:#075e54;border-radius:10px;margin:12px 0;padding:12px 15px;overflow-wrap:anywhere}
 #joinGuide .bar{margin:6px 0 0}#joined:empty{display:none}details{margin:8px 0 12px}summary{cursor:pointer;color:#506c7c}
+#exportDialog{width:min(540px,94vw)}#exportDialog p{color:#536d7e}#exportState{min-height:22px}#historyExport{align-self:end}
 </style>
 <header><nav><strong>ReceiverHub　设备资产库</strong><a href="/">← 实时看板</a></nav></header>
 <main>
-<div class="row"><h1>设备资产库</h1><div class="bar"><button id="exportBridge" title="同一站点内的所有转发电脑共用">生成站点网桥包</button><button id="allHistory">全部变更履历</button><button class="primary" id="add">＋ 添加设备 / 自动扫描</button></div></div><p id="lan"></p><p role="status" id="exportResult" hidden></p>
+<div class="row"><h1>设备资产库</h1><div class="bar"><button id="exportBridge" title="同一站点内的所有转发电脑共用">生成站点网桥包</button><button id="exportExcel" disabled>导出 Excel</button><button id="allHistory">全部变更履历</button><button class="primary" id="add">＋ 添加设备 / 自动扫描</button></div></div><p id="lan"></p><p role="status" id="exportResult" hidden></p>
 <div class="layout">
 <aside><select id="scope" aria-label="设备状态"><option value="">全部状态</option><option>在架</option><option>映射已移除</option><option>已下架</option><option>维修中</option><option>已报废</option></select><input type="search" placeholder="名称、SN、客户、项目或固件" id="search" aria-label="搜索档案"><div id="list"></div></aside>
 <form id="profile" hidden>
@@ -78,8 +79,21 @@ dialog form{border:0;padding:0}
 <div class="row"><button type="button" id="cancelAction">取消</button><button id="go" class="primary">确认</button></div></form></dialog>
 <dialog id="history"><div class="row"><h2 id="historyTitle">设备履历</h2><button onclick="$('history').close()">关闭</button></div>
 <input type="search" id="keyword" placeholder="按 SN、客户、项目、版本、操作人或日期搜索">
-<div class="bar"><label>开始日期<input type="date" id="from"></label><label>结束日期<input type="date" id="to"></label></div>
+<div class="bar"><label>开始日期<input type="date" id="from"></label><label>结束日期<input type="date" id="to"></label><button id="historyExport" type="button" title="按设备及日期导出，忽略搜索关键词">导出 Excel</button></div>
 <div id="timeline"></div></dialog>
+<dialog id="exportDialog" aria-labelledby="exportTitle">
+<form id="exportForm">
+<h2 id="exportTitle">导出 Excel</h2>
+<p>工作簿包含「设备台账」和「变更履历」两张表。仅导出已保存的档案。</p>
+<label>设备范围<select id="exportScope"></select></label>
+<div class="fields" style="margin:16px 0">
+<label>履历开始日期<input id="exportStart" type="date"></label>
+<label>履历结束日期<input id="exportEnd" type="date"></label>
+</div>
+<small>日期包含首尾两天，留空导出全部履历。台账反映当前档案。导出不应用页面搜索关键词。</small>
+<p id="exportState" role="status"></p>
+<div class="row"><button type="button" id="exportCancel">关闭</button><button class="primary" id="download">下载 .xlsx</button></div>
+</form></dialog>
 <script>
 
 const $=id=>document.getElementById(id),form=$('profile'),params=new URLSearchParams(location.search)
@@ -273,7 +287,42 @@ function draw(){
  }
  if(!box.childElementCount)box.textContent='暂无符合条件的记录'
 }
+function openExport(id='',from='',to=''){
+ const select=$('exportScope')
+ select.replaceChildren(new Option('全部设备（含已下架、维修中和已报废）',''))
+ for(const d of data.devices)select.add(new Option([d.name,d.sn||d.asset_id,d.lifecycle].join(' · '),d.id))
+ select.value=id
+ $('exportStart').value=from;$('exportEnd').value=to
+ $('exportState').textContent='';$('exportDialog').showModal()
+}
+$('exportExcel').onclick=()=>openExport()
+$('exportCancel').onclick=()=>$('exportDialog').close()
+$('exportDialog').oncancel=e=>{if($('download').disabled)e.preventDefault()}
+$('exportForm').onsubmit=async e=>{
+ e.preventDefault()
+ const id=$('exportScope').value,from=$('exportStart').value,to=$('exportEnd').value
+ const state=$('exportState')
+ state.className='warn'
+ if(from&&to&&from>to){state.textContent='开始日期不能晚于结束日期';return}
+ if($('download').disabled)return
+ $('download').disabled=$('exportCancel').disabled=true
+ state.className='';state.textContent='正在生成工作簿…'
+ try{
+  const res=await fetch('/export.xlsx',{method:'POST',headers:{'X-Session':'SESSION_TOKEN','Content-Type':'application/json'},body:JSON.stringify({...(id?{id}:{}),from,to})})
+  if(!res.ok)throw Error(({400:'请检查设备和日期范围。履历过多时可按月份分批导出。',403:'会话已失效，请刷新页面。',409:'另一个导出任务正在运行，请稍后重试。'})[res.status]||'导出失败，请检查磁盘空间和监控日志。')
+  const blob=await res.blob()
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(blob)
+  link.download=(res.headers.get('Content-Disposition')||'').match(/filename="([^"]+)"/)?.[1]||'ReceiverHub.xlsx'
+  document.body.append(link);link.click();link.remove()
+  setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+  state.textContent='已生成 '+link.download+'，请在浏览器下载列表中查看。'
+ }catch(err){state.className='warn';state.textContent=err.message}
+ finally{$('download').disabled=$('exportCancel').disabled=false}
+}
 async function timeline(id){
+ $('historyExport').onclick=()=>openExport(id,$('from').value,$('to').value)
+
  $('historyTitle').textContent=id?record.name+' · 变更履历':'全部变更履历'
  for(const k of ['keyword','from','to']){$(k).value='';$(k).oninput=draw}
  $('history').showModal()
@@ -298,6 +347,8 @@ form.onsubmit=async e=>{
 }
 window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=''}}
 load().then(()=>{
+ $('exportExcel').disabled=false
+ if(params.get('view')==='export')openExport()
  if(params.get('view')==='history')timeline()
  const a=params.get('action')
  if(a==='新增设备'||(record&&[...options[record.lifecycle],'履历'].includes(a)))run(a)
