@@ -78,6 +78,8 @@ def select_records(devices, query):
 def text_value(value):
     if isinstance(value, bool):
         return "是" if value else "否"
+    if isinstance(value, list) and all(isinstance(x, str) for x in value):
+        return " → ".join(value)
     if isinstance(value, list):
         return "\n".join(f"{c['source']} / {c['port']} / {c.get('baud') or '网口'}" for c in value)
     return "" if value is None else str(value)
@@ -257,4 +259,5 @@ def export(target, devices, query):
             f"履历范围  {period}     ·     按管理电脑本地时间倒序排列     ·     每次操作一行",
             "#2B649B",
         )
-    ("target_version", "目标固件", 24),
+    (("target_version", "目标固件", 24),)
+    (("waitlist", "预约顺序", 28),)

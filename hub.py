@@ -58,6 +58,7 @@ TRACKED = (
     "sn",
     "version",
     "target_version",
+    "waitlist",
     "customer",
     "project",
     "position",
@@ -87,6 +88,8 @@ def prepare(base, previous):
             revision=0,
             lifecycle="在架",
             history=[],
+            waitlist=[],
+            offer_until=0,
             reason="",
             review=False,
             detected_sn="",
@@ -139,6 +142,8 @@ def record(d, changes, action, operator=""):
     updated = {**d, **changes, "revision": d["revision"] + 1}
     if updated["lifecycle"] != d["lifecycle"] or action == "重新绑定":
         updated["since"] = stamp
+        if updated["lifecycle"] != "在架":
+            updated.update(waitlist=[], offer_until=0)
     entry = dict(
         time=stamp,
         action=action,
@@ -214,7 +219,9 @@ def save(data):
             changes["review"] = False
             actions.append("项目已确认")
         if changes["owner"] != d["owner"]:
-            if changes["owner"] and (d["owner"] or d["detected_sn"] or d["mapping_issue"]):
+            if changes["owner"] and (
+                d["owner"] or d["detected_sn"] or d["mapping_issue"] or d["waitlist"]
+            ):
                 raise ValueError("请先释放登记并核对设备绑定")
             actions.append("使用登记" if changes["owner"] else "释放登记")
         if changes["position"] != d["position"]:
@@ -963,9 +970,12 @@ def sample():
             for channel in CHANNELS:
                 channel.sample(now, now - previous, local)
         heartbeat = previous = now
+        process_queue()
 
 
-def available(d, now, channels=None):
+def available(d, now, channels=None, ignore_queue=False):
+    if d.get("waitlist") and not ignore_queue:
+        return False
     if channels is None:
         channels = [c for c in CHANNELS if c.device is d]
     if (
@@ -990,6 +1000,64 @@ def available(d, now, channels=None):
     )
 
 
+def process_queue():
+    """Start the head's grace period only when every channel is usable."""
+    with LOCK:
+        if not any(d["waitlist"] for d in DEVICES):
+            return
+        now, wall = time.monotonic(), time.time()
+        updates = []
+        for d in DEVICES:
+            waiting = d["waitlist"]
+            if not waiting:
+                continue
+            until = d["offer_until"]
+            free = available(d, now, ignore_queue=True)
+            if until and not free:
+                updates.append(record(d, dict(offer_until=0), "预约暂停", "系统"))
+            elif until and until <= wall:
+                updates.append(
+                    record(
+                        d,
+                        dict(waitlist=waiting[1:], offer_until=0),
+                        "预约到期 · " + waiting[0],
+                        "系统",
+                    )
+                )
+            elif free and not until:
+                updates.append(
+                    record(
+                        d, dict(offer_until=int(wall) + 900), "预约可领取 · " + waiting[0], "系统"
+                    )
+                )
+        if updates:
+            commit(*updates)
+
+
+def queue_action(d, action, name):
+    waiting = d["waitlist"]
+    if d["lifecycle"] != "在架":
+        return False
+    if action == "join":
+        if d["owner"] == name or name in waiting or len(waiting) >= 100 or not d["active"]:
+            return False
+        change = dict(waitlist=[*waiting, name])
+    else:
+        if name not in waiting:
+            return False
+        change = dict(waitlist=[x for x in waiting if x != name])
+        if waiting[0] == name:
+            change["offer_until"] = 0
+    commit(record(d, change, "加入预约" if action == "join" else "取消预约", name))
+    return True
+
+
+def may_claim(d, owner):
+    if d["waitlist"] and (d["waitlist"][0] != owner or d["offer_until"] <= time.time()):
+        return False
+    return available(d, time.monotonic(), ignore_queue=True)
+
+
 def change_usage(device_id, action, owner, revision):
     if not isinstance(owner, str) or not owner.strip() or len(owner) > 40:
         raise ValueError
@@ -998,11 +1066,13 @@ def change_usage(device_id, action, owner, revision):
         device = next(d for d in DEVICES if d["id"] == device_id)
         if revision != device["revision"]:
             return False
+        if action in ("join", "cancel"):
+            return queue_action(device, action, owner)
         if action == "release":
             if device["owner"] != owner:
                 return False
             return save(dict(device, owner="", operator=owner))
-        if action != "claim" or not available(device, time.monotonic()):
+        if action != "claim" or not may_claim(device, owner):
             return False
     # Refresh connection evidence before committing. Do not hold the UI lock during I/O.
     local = device["host"] == LOCAL
@@ -1014,7 +1084,7 @@ def change_usage(device_id, action, owner, revision):
         except (OSError, ValueError):
             peers = None
     with LOCK:
-        if not available(device, time.monotonic()) or revision != device["revision"]:
+        if not may_claim(device, owner) or revision != device["revision"]:
             return False
         for ch in CHANNELS:
             if ch.device is not device:
@@ -1031,7 +1101,15 @@ def change_usage(device_id, action, owner, revision):
                 )
             if clients != []:
                 return False
-        return save(dict(device, owner=owner, operator=owner))
+        commit(
+            record(
+                device,
+                dict(owner=owner, waitlist=device["waitlist"][1:], offer_until=0),
+                "使用登记",
+                owner,
+            )
+        )
+        return True
 
 
 def native_payload(port, data):
@@ -1219,6 +1297,8 @@ def lan_snapshot():
                 issue=reason,
                 target_version=d["target_version"],
                 firmware=firmware_check(d, ports),
+                waitlist=d["waitlist"],
+                offer_until=d["offer_until"],
             )
             devices.append(row)
         return dict(time=time.strftime("%H:%M:%S"), devices=devices, channels=channels)
@@ -1373,6 +1453,42 @@ class Handler(BaseHTTPRequestHandler):
             STOP.set()
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
+        if self.path == "/dispatch":
+            try:
+                size = int(self.headers["Content-Length"])
+                if not 0 < size <= 4096:
+                    raise ValueError
+                self.reply(json.dumps(dispatch_plan(json.loads(self.rfile.read(size)))).encode())
+            except (TypeError, KeyError, ValueError, AttributeError):
+                self.send_error(400)
+            return
+        if self.path == "/backups":
+            import station_backup
+
+            try:
+                length = int(self.headers["Content-Length"])
+                if not 0 < length <= 1024:
+                    raise ValueError
+                data = json.loads(self.rfile.read(length))
+                action = data["action"]
+                restored = ""
+                if action == "create":
+                    station_backup.create(ROOT, LOCK)
+                elif action == "restore":
+                    restored = station_backup.restore(ROOT, data["name"])
+                elif action != "list":
+                    raise ValueError
+                self.reply(
+                    json.dumps(
+                        dict(
+                            restored=restored,
+                            files=[p.name for p in station_backup.inventory(ROOT)],
+                        )
+                    ).encode()
+                )
+            except (OSError, ValueError, KeyError, TypeError, StopIteration, zipfile.BadZipFile):
+                self.send_error(400)
+            return
         if self.path == "/asset-label":
             try:
                 length = int(self.headers["Content-Length"])
@@ -1515,6 +1631,32 @@ def existing_bridge():
     )
 
 
+def dispatch_plan(data):
+    from scheduling import recommend
+    from lan_view import filtered
+
+    with LOCK:
+        items = filtered(lan_snapshot(), manage=True, board=True)["items"]
+        purposes = {d["id"]: d["purpose"] for d in DEVICES}
+        for item in items:
+            item["purpose"] = purposes[item["id"]]
+    return recommend(items, data)
+
+
+def station_backups():
+    import station_backup
+
+    while not STOP.is_set():
+        try:
+            name = station_backup.create(ROOT, LOCK, auto=True)
+            if name:
+                event("站点已自动备份 · " + name)
+        except (OSError, ValueError, zipfile.BadZipFile):
+            event("自动备份失败，请检查磁盘和站点文件")
+            logging.exception("station backup")
+        STOP.wait(900)
+
+
 def main():
     global native
     try:
@@ -1549,7 +1691,7 @@ def main():
     for ch in CHANNELS:
         if ch.host != LOCAL or not native:
             threading.Thread(target=guarded, args=(ch.run,), daemon=True).start()
-    tasks = [sample, server.serve_forever]
+    tasks = [sample, server.serve_forever, station_backups]
     if CENTRAL[0]:
         tasks.extend([read_agent, watch_stations])
     if (SITE.get("lan_readonly") is True or SITE.get("lan_management") is True) and CENTRAL[0]:

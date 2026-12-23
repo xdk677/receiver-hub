@@ -49,6 +49,8 @@ def list_devices():
                 contact=device["contact"],
                 wiring=device["wiring"],
                 owner=device["owner"],
+                waitlist=device.get("waitlist", []),
+                offer_until=device.get("offer_until", 0),
                 available=device["available"],
                 endpoints=ids,
                 states=[ch["state"] for ch in channels],
@@ -58,16 +60,79 @@ def list_devices():
     return result
 
 
+def send(path, body):
+    with client.open(BASE + "/", timeout=5) as response:
+        token = re.search(rb"'X-Session':'(\w+)'", response.read()).group(1).decode()
+    req = urllib.request.Request(
+        BASE + path,
+        data=json.dumps(body, ensure_ascii=False).encode(),
+        headers={"X-Session": token, "Content-Type": "application/json"},
+    )
+    with client.open(req, timeout=10) as response:
+        return json.load(response)
+
+
 def main():
     parser = argparse.ArgumentParser(description="ReceiverHub 设备查询、登记与释放")
     parser.add_argument(
-        "action", choices=["free", "list", "claim", "release", "history"], nargs="?", default="free"
+        "action",
+        choices=[
+            "free",
+            "list",
+            "claim",
+            "release",
+            "history",
+            "join",
+            "cancel",
+            "plan",
+            "allocate",
+        ],
+        nargs="?",
+        default="free",
     )
     parser.add_argument("device", nargs="?", help="设备全名、SN 或设备 ID")
     parser.add_argument("--owner", help="使用人")
     parser.add_argument("--search", help="按用途、型号、项目或设备名称筛选")
+    parser.add_argument("--count", type=int, default=1)
+    parser.add_argument("--ports", type=int, default=1)
+    parser.add_argument("--version", default="")
+    parser.add_argument("--model", default="")
+    parser.add_argument("--confirm", action="store_true", help="授权按本次条件逐台登记")
     args = parser.parse_args()
-    if args.action in ("claim", "release") and (not args.device or not args.owner):
+    if args.action in ("plan", "allocate"):
+        if args.device:
+            parser.error("请使用 --search 指定条件")
+        if args.action == "allocate" and (not args.confirm or not (args.owner or "").strip()):
+            parser.error("自动登记需要 --owner 和 --confirm")
+        plan = send(
+            "/dispatch",
+            dict(
+                count=args.count,
+                ports=args.ports,
+                version=args.version,
+                model=args.model,
+                search=args.search or "",
+            ),
+        )
+        if args.action == "allocate":
+            if plan["matched"] < plan["requested"]:
+                return dict(plan, ok=False, registered=[], error="可用设备数量不足，未登记")
+            registered = []
+            failed = []
+            for d in plan["candidates"]:
+                try:
+                    send(
+                        "/usage",
+                        dict(id=d["id"], action="claim", owner=args.owner, revision=d["revision"]),
+                    )
+                    registered.append(d["id"])
+                except (OSError, ValueError):
+                    failed.append(d["id"])
+            plan.update(ok=not failed, registered=registered, unconfirmed=failed)
+        return plan
+    if args.action in ("claim", "release", "join", "cancel") and (
+        not args.device or not args.owner
+    ):
         parser.error("请指定设备和 --owner 使用人")
     devices = list_devices()
     if args.action == "history":
@@ -106,16 +171,8 @@ def main():
     if len(matches) != 1:
         raise ValueError("未找到唯一设备，请使用 list 返回的设备 ID")
     device = matches[0]
-    with client.open(BASE + "/", timeout=5) as response:
-        token = re.search(rb"'X-Session':'(\w+)'", response.read()).group(1).decode()
     body = dict(action=args.action, id=device["id"], revision=device["revision"], owner=args.owner)
-    request = urllib.request.Request(
-        BASE + "/usage",
-        data=json.dumps(body).encode(),
-        headers={"X-Session": token, "Content-Type": "application/json"},
-    )
-    with client.open(request, timeout=6) as response:
-        response.read()
+    send("/usage", body)
     return dict(
         action=args.action,
         id=device["id"],

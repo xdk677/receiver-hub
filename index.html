@@ -83,7 +83,7 @@ article{align-self:start}.life-actions{display:flex;gap:7px;flex-wrap:wrap;margi
 .notice{border-radius:8px;padding:9px 11px;background:#fff5e3;color:#8b4b09;margin-top:9px;font-size:13px}
 #devices{align-items:start}.location{font-size:13px}
 </style>
-<header><nav><strong><span class="logo">▂▅▇</span>ReceiverHub　<span id="bridge">SerialLanBridge</span></strong><div class="row"><button id="analyze">打开数据分析</button><a href="/profiles?action=新增设备">＋ 添加设备 / 自动扫描</a><a href="/profiles">设备资产库</a><a href="/profiles?view=history">变更履历</a><a href="/profiles?view=export">导出 Excel</a><a href="/plan" target="_blank">机架部署规划 ↗</a></div></nav></header>
+<header><nav><strong><span class="logo">▂▅▇</span>ReceiverHub　<span id="bridge">SerialLanBridge</span></strong><div class="row"><button id="dispatch">智能调度</button><button id="analyze">打开数据分析</button><a href="/profiles?action=新增设备">＋ 添加设备 / 自动扫描</a><a href="/profiles">设备资产库</a><a href="/profiles?view=history">变更履历</a><a href="/profiles?view=export">导出 Excel</a><a href="/plan" target="_blank">机架部署规划 ↗</a></div></nav></header>
 <main>
 <div class="row" style="margin-top:16px"><small id="agent"></small><span class="tag" id="live">正在连接</span></div>
 <div id="content" hidden>
@@ -92,6 +92,16 @@ article{align-self:start}.life-actions{display:flex;gap:7px;flex-wrap:wrap;margi
 </div>
 <footer><div>近 6 秒收到数据即计为在线。使用中表示有额外 TCP 客户端或已登记使用人，客户端 IP 仅代表连接来源。<br>远端由站点网桥或旧版 RackAgent 上报，超过 7 秒未更新即为未知。曲线为最近 60 秒各通道速率。</div><button id="stop">停止看板</button></footer>
 </main>
+<dialog id="dispatchBox" style="width:min(580px,95vw)">
+<div class="row"><h2>智能调度</h2><button id="dispatchClose">关闭</button></div>
+<p>按在架状态和登记信息筛选，优先选择固件已核验、通道数量匹配的设备。领取时重新检查连接。</p>
+<form id="dispatchForm">
+<div class="row"><label>型号或板卡<input name="model" placeholder="如 M2_X2E"></label><label>固件版本<input name="version" placeholder="如 8.03"></label></div>
+<label>用途 / 项目 / 客户<input name="search" placeholder="多个关键词用空格分开"></label>
+<div class="row"><label>需要台数<input name="count" type="number" min="1" max="20" value="1"></label><label>每台最少通道<input name="ports" type="number" min="1" max="100" value="1"></label></div>
+<button class="save">匹配空闲设备</button></form>
+<div id="planResult" style="margin-top:14px;overflow-wrap:anywhere"></div>
+<label>登记人<input id="planName" maxlength="40"></label><button id="acceptPlan" class="save" disabled>确认登记匹配设备</button></dialog>
 <dialog id="frames"><div class="row"><h2 id="stream"></h2><button onclick="$('frames').close()">关闭</button></div>
 <p>近 15 秒 · 按字节数排序 · 二进制数字为消息 ID</p>
 <table><thead><tr><th>报文</th><th>帧数</th><th>Hz</th><th>接收速率</th><th>流量占比</th></tr></thead><tbody id="counts"></tbody></table><div style="margin:16px 0 8px" class="row"><button id="capture" class="save">分析最近数据</button><small>保存最近 15 秒原始 DAT，每通道最多 2 MiB</small></div><button id="firstBurst">导出启动 DAT</button><small> 首次接收起最多 15 秒或 2 MiB，独立保留至通道退出</small><br><small id="result" style="overflow-wrap:anywhere"></small></dialog>
@@ -205,7 +215,7 @@ function renderDetail(data){
     if(!card){
       card=document.createElement('article')
       card.id='card'+i
-      card.innerHTML='<div class="row"><div class="device"></div><button>登记 / 管理</button></div><div class="assignment"></div><div class="meta"></div><div class="identity-line"></div><div class="notice" hidden></div><div class="life-actions"></div><p class="note"></p><div class="ports"></div><div class="row location"><span></span><a style="color:#007565">编辑档案</a></div>'
+      card.innerHTML='<div class="row"><div class="device"></div><button>登记 / 管理</button></div><div class="assignment"></div><div class="meta"></div><div class="identity-line"></div><div class="notice" hidden></div><div class="life-actions"></div><div class="queueBox" style="margin:10px 0"></div><p class="note"></p><div class="ports"></div><div class="row location"><span></span><a style="color:#007565">编辑档案</a></div>'
       card.querySelector('button').onclick=()=>editDevice(i)
       $('devices').replaceChildren(card)
     }
@@ -252,11 +262,63 @@ function renderDetail(data){
     card.querySelector('.note').textContent=(changed?'SN 与登记不符，请核对。 ':'')+[d.purpose?.slice(0,60),d.note].filter(Boolean).join(' · ')
     card.querySelector('.location a').href='/profiles#'+encodeURIComponent(d.id)
     card.querySelector('.location span').textContent=d.position+'　·　'+(local?'127.0.0.1':d.host)
+    const queue=card.querySelector('.queueBox')
+    const people=d.waitlist||[]
+    const deadline=d.offer_until?' · 请 '+people[0]+' 在 '+new Date(d.offer_until*1000).toLocaleTimeString()+' 前领取':''
+    queue.replaceChildren()
+    if(people.length){
+      const info=document.createElement('p');info.textContent='预约顺序 '+people.join(' → ')+deadline;queue.append(info)
+    }
+    function actionButton(action,label){
+      const b=document.createElement('button');b.textContent=label
+      b.onclick=async()=>{
+        const owner=prompt(label+' · 请填写本人姓名')?.trim()
+        if(!owner)return
+        try{await post('/usage',{id:d.id,revision:d.revision,action,owner});poll()}
+        catch{alert('操作未完成，请核对姓名、排队顺序和当前状态。')}
+      }
+      queue.append(b)
+    }
+    if(!d.available&&d.active)actionButton('join','加入预约')
+    if(people.length)actionButton('cancel','取消预约')
+    if(d.offer_until)actionButton('claim','领取预约')
     const visible=ports.filter(c=>!['映射已移除','映射已变更','配置不可读'].includes(c.state))
     card.querySelector('.ports').innerHTML=visible.map(portHTML).join('')+(mapping?'<small>原映射　'+escapeText(ports.map(c=>c.com+' / '+c.port).join('，'))+'</small>':'')
     if(!visible.length)card.querySelector('.identity')?.remove()
     visible.forEach(c=>graph($('chart'+c.id),c.rates))
 
+}
+let plan=[]
+$('dispatch').onclick=()=>$('dispatchBox').showModal()
+$('dispatchClose').onclick=()=>$('dispatchBox').close()
+$('dispatchForm').oninput=()=>{plan=[];$('acceptPlan').disabled=true;$('planResult').replaceChildren()}
+$('dispatchForm').onsubmit=async e=>{
+  e.preventDefault()
+  const values=Object.fromEntries(new FormData(e.target))
+  $('acceptPlan').disabled=true
+  const result=$('planResult');result.textContent='匹配中…'
+  try{
+    const res=await post('/dispatch',{...values,count:+values.count,ports:+values.ports})
+    plan=res.candidates
+    result.textContent='符合条件 '+res.matched+' 台，推荐 '+plan.length+' 台'+(res.matched<res.requested?'，数量不足，请调整条件。':'')
+    for(const d of plan){
+      const p=document.createElement('p');p.textContent=[d.name,d.position,d.sn,d.version,d.firmware,...d.lines].filter(Boolean).join(' · ');result.append(p)
+    }
+    $('acceptPlan').disabled=plan.length!==res.requested
+  }catch{result.textContent='匹配失败，请检查输入和服务状态。'}
+}
+$('acceptPlan').onclick=async()=>{
+ const owner=$('planName').value.trim()
+ if(!owner){alert('请填写登记人');return}
+ const picks=plan.slice()
+ if(!confirm('为 '+owner+' 逐台登记 '+picks.length+' 台设备？连接状态发生变化的设备将跳过。'))return
+ $('acceptPlan').disabled=true
+ const report=[]
+ for(const d of picks){
+  try{await post('/usage',{id:d.id,revision:d.revision,action:'claim',owner});report.push(d.name+' 已登记 '+d.lines.join(' / '))}
+  catch{report.push(d.name+' 未确认，请查看设备状态')}
+ }
+ $('planResult').innerText=report.join('\\n');poll()
 }
 function editDevice(index){
   const d=current.devices[index]

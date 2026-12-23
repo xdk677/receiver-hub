@@ -86,8 +86,13 @@ const board=dashboard({
    a.append(el('small',[(d.owner?'登记人 · '+d.owner:'未登记'),d.connected?'有 TCP 客户端连接':''].filter(Boolean).join('　')))
    const bar=el('div','','actions')
    bar.append(button('编辑档案',()=>openAction(d,'profile')))
+   if(d.waitlist.length){
+    a.append(el('p','预约顺序 · '+d.waitlist.join(' → ')+(d.offer_until?'，请 '+d.waitlist[0]+' 在 '+new Date(d.offer_until*1000).toLocaleTimeString()+' 前领取':'')))
+    bar.append(button('取消预约',()=>openAction(d,'cancel')))
+   }
+   if(!d.available)bar.append(button('加入预约',()=>openAction(d,'join')))
    if(d.owner)bar.append(button('释放设备',()=>openAction(d,'release'),true))
-   else if(d.available)bar.append(button('登记占用',()=>openAction(d,'claim'),true))
+   else if(d.available||d.offer_until)bar.append(button('登记占用',()=>openAction(d,'claim'),true))
    a.append(bar)
   }
   container.replaceChildren(a)
@@ -119,10 +124,10 @@ async function openAction(d,kind){
  $('operator').value=who;$('problem').textContent='';$('fields').replaceChildren()
  $('confirmed').checked=false;$('confirmBox').hidden=kind!=='profile'
  $('submit').disabled=kind==='profile'
- const verb={claim:'登记占用',release:'释放设备',profile:'保存档案'}[kind]
+ const verb={join:'加入预约',cancel:'取消预约',claim:'登记占用',release:'释放设备',profile:'保存档案'}[kind]
  $('title').textContent=(kind==='profile'?'编辑档案':verb)+' · '+d.name
  $('submit').textContent=verb
- $('info').textContent=kind==='release'?'请填写原登记人姓名。释放登记不会断开正在使用的 TCP 连接。':kind==='claim'?'登记用于协调使用，其他人仍可通过网桥连接。':'正在读取最新档案…'
+ $('info').textContent=kind==='join'?'按姓名排队，设备可用时队首有 15 分钟登记。':kind==='cancel'?'请填写预约时使用的姓名。':kind==='release'?'请填写原登记人姓名。释放登记不会断开正在使用的 TCP 连接。':kind==='claim'?'登记用于协调使用，其他人仍可通过网桥连接。':'正在读取最新档案…'
  $('modal').showModal();$('operator').focus()
  if(kind!=='profile')return
  const target=edit
@@ -191,6 +196,8 @@ def filtered(data, manage=False, board=False, local=False):
                 owner=d["owner"],
                 available=d["available"],
                 connected=bool(clients),
+                waitlist=d.get("waitlist", []),
+                offer_until=d.get("offer_until", 0),
             )
         if board:
             issue = d.get("issue", "")
@@ -208,6 +215,8 @@ def filtered(data, manage=False, board=False, local=False):
                 if use == "使用中"
                 else ("free" if d["available"] else "bad")
             )
+            if not issue and d.get("waitlist"):
+                state = "busy"
             item.update(issue=issue, state=state, host=d["host"])
             if manage:
                 item.update(
@@ -367,7 +376,7 @@ def make_server(
                 if not isinstance(device_id, str) or type(rev) is not int:
                     raise ValueError("请重新打开设备")
                 if self.path == "/usage":
-                    if data["action"] not in ("claim", "release"):
+                    if data["action"] not in ("claim", "release", "join", "cancel"):
                         raise ValueError("无效操作")
                     ok = usage(device_id, data["action"], operator, rev)
                     conflict = "无法登记或释放，请核对设备状态及登记姓名。"

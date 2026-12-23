@@ -42,7 +42,7 @@ dialog form{border:0;padding:0}
 </style>
 <header><nav><strong>ReceiverHub　设备资产库</strong><a href="/">← 实时看板</a></nav></header>
 <main>
-<div class="row"><h1>设备资产库</h1><div class="bar"><button id="exportBridge" title="同一站点内的所有转发电脑共用">生成站点网桥包</button><button id="batch">批量编辑</button><button id="exportExcel" disabled>导出 Excel</button><button id="allHistory">全部变更履历</button><button class="primary" id="add">＋ 添加设备 / 自动扫描</button></div></div><p id="lan"></p><p role="status" id="exportResult" hidden></p>
+<div class="row"><h1>设备资产库</h1><div class="bar"><button id="exportBridge" title="同一站点内的所有转发电脑共用">生成站点网桥包</button><button id="backups">备份与恢复</button><button id="batch">批量编辑</button><button id="exportExcel" disabled>导出 Excel</button><button id="allHistory">全部变更履历</button><button class="primary" id="add">＋ 添加设备 / 自动扫描</button></div></div><p id="lan"></p><p role="status" id="exportResult" hidden></p>
 <div class="layout">
 <aside><select id="scope" aria-label="设备状态"><option value="">全部状态</option><option>在架</option><option>映射已移除</option><option>已下架</option><option>维修中</option><option>已报废</option></select><input type="search" placeholder="名称、SN、客户、项目或固件" id="search" aria-label="搜索档案"><div id="list"></div></aside>
 <form id="profile" hidden>
@@ -69,6 +69,12 @@ dialog form{border:0;padding:0}
 <label style="align-self:center"><input type="checkbox" id="confirmed"> 已确认该固件对应的客户及项目</label></div>
 <div class="actions row"><span id="feedback" role="status"></span><div><button type="button" id="reload">重新载入</button> <button class="primary" id="commit">保存档案</button></div></div>
 </form></div></main>
+<dialog id="backupBox" style="width:min(620px,96vw)"><h2>站点备份与恢复</h2>
+<p>每日自动备份一次，保留最近 14 份。private-backups 包含站点配置、台账、履历、预约和密钥，仅限内部保管。原始数据和样本请单独备份。</p>
+<div class="bar"><button id="backupNow" class="primary">立即备份</button><button id="backupExit">关闭</button></div>
+<label>已有备份<select id="backupList"></select></label>
+<p>恢复时校验文件并解压到新的独立目录。确认无误后，请停服、备份当前目录，再将恢复出的文件放入全新解压的程序目录。</p>
+<button id="recover">校验并恢复到新目录</button><p id="backupMsg" style="overflow-wrap:anywhere" role="status"></p></dialog>
 <dialog id="labelBox" style="width:min(390px,96vw);text-align:center">
 <h2 id="labelTitle"></h2><img id="labelImage" alt="资产二维码" style="max-width:100%;image-rendering:pixelated">
 <p id="labelHelp" style="overflow-wrap:anywhere"></p><div class="bar"><a id="labelDownload">下载 PNG</a><button onclick="$('labelBox').close()">关闭</button></div></dialog>
@@ -119,6 +125,20 @@ async function api(path,body){
  if(!r.ok)throw Error(r.status===409?'档案已更新，请先重新载入。':(await r.json().catch(()=>({}))).error||'请求失败，请检查程序和配置文件')
  return r.json()
 }
+async function backupTask(action){
+ const msg=$('backupMsg')
+ msg.textContent='处理中…';$('backupNow').disabled=$('recover').disabled=true
+ try{
+  const r=await api('/backups',{action,name:$('backupList').value})
+  $('backupList').replaceChildren(...r.files.map(x=>new Option(x,x)))
+  msg.textContent=r.restored?'校验成功，已恢复到 '+r.restored:action==='create'?'备份已创建并通过校验。':'共 '+r.files.length+' 份备份'
+ }catch{msg.textContent='操作失败。请检查备份完整性、磁盘空间及目录权限。'}
+ finally{$('backupNow').disabled=false;$('recover').disabled=!$('backupList').value}
+}
+$('backups').onclick=()=>{$('backupBox').showModal();backupTask('list')}
+$('backupNow').onclick=()=>backupTask('create')
+$('recover').onclick=()=>backupTask('restore')
+$('backupExit').onclick=()=>$('backupBox').close()
 $('labelBtn').onclick=async()=>{
  const d=record
  try{
@@ -319,8 +339,8 @@ $('change').onsubmit=async e=>{
  }catch(e){$('problem').textContent=e.message}finally{$('go').disabled=false}
 }
 
-const labels={target_version:"目标固件",name:'名称',customer:'客户',version:'固件',sn:'SN',project:'项目',position:'位置',owner:'使用人',lifecycle:'状态',reason:'原因',host:'主机',channels:'通道',purpose:'用途',note:'备注',contact:'负责人',wiring:'接线',limits:'限制',model:'型号',active:'监测',review:'待确认',mapping_issue:'映射'}
-function fmt(v){return Array.isArray(v)?v.map(x=>x.source+' / '+x.port+' / '+x.baud).join('，'):(v===true?'是':v===false?'否':v||'—')}
+const labels={waitlist:'预约队列',target_version:"目标固件",name:'名称',customer:'客户',version:'固件',sn:'SN',project:'项目',position:'位置',owner:'使用人',lifecycle:'状态',reason:'原因',host:'主机',channels:'通道',purpose:'用途',note:'备注',contact:'负责人',wiring:'接线',limits:'限制',model:'型号',active:'监测',review:'待确认',mapping_issue:'映射'}
+function fmt(v){return Array.isArray(v)?v.map(x=>typeof x==='string'?x:x.source+' / '+x.port+' / '+x.baud).join('，'):(v===true?'是':v===false?'否':v||'—')}
 function draw(){
  const box=$('timeline');box.replaceChildren()
  for(const e of entries){
